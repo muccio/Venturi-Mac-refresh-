@@ -170,3 +170,18 @@ fn service_starts_with_zero_loaded_memory_and_shuts_down_cleanly() {
     assert_eq!(st.cache.entries, 0);
     assert!(!service.is_model_installed());
 }
+
+#[test]
+fn http_agent_has_working_tls_provider_for_https() {
+    let agent = crate::download::build_http_agent();
+    // Verify the configured TLS provider initializes without the
+    // "provider Rustls requires feature: rustls" misconfiguration.
+    let res = agent.head(Ben3Variant::Fp16.download_url()).call();
+    if let Err(err) = res {
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("requires feature"),
+            "TLS provider misconfigured: {msg}"
+        );
+    }
+}

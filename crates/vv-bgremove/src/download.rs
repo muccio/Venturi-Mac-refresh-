@@ -179,18 +179,32 @@ fn run_download(
     notify(on_update);
 }
 
+pub(crate) fn build_http_agent() -> ureq::Agent {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let tls_provider = ureq::tls::TlsProvider::NativeTls;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let tls_provider = ureq::tls::TlsProvider::Rustls;
+
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(tls_provider)
+        .build();
+
+    let config = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_body(None)
+        .max_redirects(10)
+        .build();
+    config.into()
+}
+
 fn stream_to_file(
     url: &str,
     tmp: &Path,
     shared: &SharedState,
     on_update: Option<&(dyn Fn() + Send + Sync)>,
 ) -> Result<(), String> {
-    let config = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_recv_body(None)
-        .max_redirects(10)
-        .build();
-    let agent: ureq::Agent = config.into();
+    let agent = build_http_agent();
     let mut response = agent
         .get(url)
         .header("User-Agent", "Venturi-Video-Editor")
