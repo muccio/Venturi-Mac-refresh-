@@ -48,6 +48,7 @@ pub(crate) enum DialogKind {
     RelinkMedia(Vec<MediaId>),
     RelinkLibraryAsset(String),
     RecordingFolder,
+    Ben3ModelsFolder,
 }
 
 pub(crate) enum DialogOutcome {
@@ -331,6 +332,11 @@ impl VenturiApp {
             }
             (DialogKind::RecordingFolder, DialogOutcome::File(Some(path))) => {
                 self.settings.recording_dir = Some(path);
+                self.persist_settings();
+            }
+            (DialogKind::Ben3ModelsFolder, DialogOutcome::File(Some(path))) => {
+                self.settings.ben3_models_dir = Some(path);
+                self.sync_bg_remove_settings();
                 self.persist_settings();
             }
             (DialogKind::ExportOtio(timeline_id), DialogOutcome::File(Some(path))) => {
@@ -867,10 +873,14 @@ impl VenturiApp {
     pub(crate) fn run_export(
         &mut self,
         timeline_id: TimelineId,
-        settings: export::ExportSettings,
+        mut settings: export::ExportSettings,
         range: std::ops::Range<FrameIdx>,
     ) {
         self.pause_proxies_for_export();
+        // Free the interactive preview ONNX session before export so only one
+        // BEN3 session is ever resident in RAM.
+        self.bg_remove.request_unload();
+        settings.bg_remove = Some(self.settings.ben3_config());
         match self.session.export(timeline_id, settings, range) {
             Some((job, progress)) => self.export = Some(ExportUiState { job, progress }),
             None => {

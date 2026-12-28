@@ -23,6 +23,7 @@ fn linear_crossfade_blends_from_and_to_textures() {
         filters: &[],
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let to_layer = Layer {
@@ -32,6 +33,7 @@ fn linear_crossfade_blends_from_and_to_textures() {
         filters: &[],
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let output = OutputFrame::exact(32, 32);
@@ -113,6 +115,7 @@ fn complex_presets_render_without_error() {
         filters: &[],
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let to_layer = Layer {
@@ -122,6 +125,7 @@ fn complex_presets_render_without_error() {
         filters: &[],
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let output = OutputFrame::exact(32, 32)

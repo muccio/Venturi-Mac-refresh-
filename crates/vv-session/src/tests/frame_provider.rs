@@ -671,6 +671,7 @@ fn video_layer(frame: Arc<FrameYuv420>, opacity: f32) -> OwnedLayer {
         filters: Vec::new(),
         blend: vv_core::BlendMode::Normal,
         masks: Vec::new(),
+        bg_mask: None,
     }
 }
 
@@ -732,6 +733,7 @@ fn animated_shadertoy_and_p5_filters_render_differently_across_frames() {
         filters: vec![st_f0],
         blend: vv_core::BlendMode::Normal,
         masks: Vec::new(),
+        bg_mask: None,
     };
     let layer_f1 = OwnedLayer {
         content: OwnedContent::Video {
@@ -743,8 +745,27 @@ fn animated_shadertoy_and_p5_filters_render_differently_across_frames() {
         filters: vec![st_f1],
         blend: vv_core::BlendMode::Normal,
         masks: Vec::new(),
+        bg_mask: None,
     };
     assert!(!renders_same(&[layer_f0], &[layer_f1]));
+}
+
+#[test]
+fn bg_mask_arrival_invalidates_renders_same() {
+    let frame = gray_frame();
+    let mut without_mask = video_layer(frame.clone(), 1.0);
+    let mut with_mask = video_layer(frame, 1.0);
+    let mask = Arc::new(vv_bgremove::AlphaMask {
+        width: 2,
+        height: 2,
+        data: vec![255, 0, 255, 0],
+    });
+    with_mask.bg_mask = Some(mask.clone());
+    assert!(!renders_same(&[without_mask], &[with_mask]));
+
+    without_mask = video_layer(gray_frame(), 1.0);
+    without_mask.bg_mask = Some(mask);
+    assert!(without_mask.bg_mask.is_some());
 }
 
 fn colored_solid(id: u64, color: Rgba) -> Clip {

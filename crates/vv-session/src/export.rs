@@ -34,6 +34,8 @@ pub struct ExportSettings {
     pub audio: Option<vv_media::AudioSettings>,
     /// GPU decoders to try, in order; empty decodes on the CPU.
     pub hw_decode: Vec<vv_media::HwDevice>,
+    /// Optional BEN3 configuration for synchronous background removal during export.
+    pub bg_remove: Option<vv_bgremove::Ben3Config>,
 }
 
 impl ExportSettings {
@@ -46,6 +48,7 @@ impl ExportSettings {
             video: vv_media::VideoSettings::default(),
             audio: Some(vv_media::AudioSettings::default()),
             hw_decode: Vec::new(),
+            bg_remove: None,
         }
     }
 
@@ -239,6 +242,12 @@ struct StreamingFrameProvider {
     hw: Vec<vv_media::HwDevice>,
     /// As `ExportProgress::decoders`.
     used: Vec<Option<vv_media::HwDevice>>,
+    /// BEN3 configuration for export-time background removal.
+    bg_config: Option<vv_bgremove::Ben3Config>,
+    /// Lazy-loaded ONNX engine: stays unloaded (0 B) unless a clip uses BackgroundRemoval.
+    bg_engine: vv_bgremove::Ben3Engine,
+    /// Single-entry cache so still images / conformed clips avoid re-running BEN3 on repeated source frames.
+    last_bg_mask: Option<((u64, FrameIdx, Option<u8>), Arc<vv_bgremove::AlphaMask>)>,
 }
 
 impl StreamingFrameProvider {
@@ -293,6 +302,36 @@ impl FrameProvider for StreamingFrameProvider {
             self.used.push(device.cloned());
         }
         Ok(frame)
+    }
+
+    fn bg_remove_mask(
+        &mut self,
+        source_id: u64,
+        source_frame: FrameIdx,
+        frame: &vv_media::FrameYuv420,
+        params: &vv_core::BackgroundRemovalValue,
+    ) -> Result<Option<Arc<vv_bgremove::AlphaMask>>, ExportError> {
+        let cfg = self.bg_config.clone().unwrap_or_default();
+        let key = (source_id, source_frame, params.hypothesis);
+        if let Some((cached_key, mask)) = &self.last_bg_mask
+            && *cached_key == key
+        {
+            return Ok(Some(Arc::clone(mask)));
+        }
+        let pixels = crate::frame_provider::frame_yuv_to_source_pixels(frame);
+        let mask = self
+            .bg_engine
+            .infer(
+                cfg.custom_models_dir.as_deref(),
+                cfg.variant,
+                &pixels,
+                params.hypothesis,
+                vv_bgremove::BEN3_INPUT_SIZE,
+            )
+            .map_err(ExportError::Failed)?;
+        let arc = Arc::new(mask);
+        self.last_bg_mask = Some((key, Arc::clone(&arc)));
+        Ok(Some(arc))
     }
 }
 
@@ -405,6 +444,7 @@ pub fn export_timeline(
         scope.spawn(move || {
             let mut provider = StreamingFrameProvider {
                 hw: settings.hw_decode.clone(),
+                bg_config: settings.bg_remove.clone(),
                 ..Default::default()
             };
             for frame in decode_range {

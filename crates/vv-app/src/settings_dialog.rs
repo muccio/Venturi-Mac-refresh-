@@ -15,15 +15,17 @@ pub enum Section {
     General,
     Playback,
     Recording,
+    AiModels,
     Integrations,
     Shortcuts,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
+    const ALL: [Section; 6] = [
         Section::General,
         Section::Playback,
         Section::Recording,
+        Section::AiModels,
         Section::Integrations,
         Section::Shortcuts,
     ];
@@ -33,6 +35,7 @@ impl Section {
             Section::General => t!("settings.section_general"),
             Section::Playback => t!("settings.section_playback"),
             Section::Recording => t!("settings.section_recording"),
+            Section::AiModels => t!("settings.section_ai_models"),
             Section::Integrations => t!("settings.section_integrations"),
             Section::Shortcuts => t!("settings.section_shortcuts"),
         }
@@ -64,6 +67,13 @@ pub struct SettingsDialogResponse {
     pub changed: bool,
     /// The folder of the takes must be chosen with the system dialog.
     pub pick_recording_dir: bool,
+    /// Custom folder for local BEN3 weights.
+    pub pick_ben3_models_dir: bool,
+    pub download_ben3: Option<vv_bgremove::Ben3Variant>,
+    pub cancel_ben3_download: bool,
+    pub delete_ben3: Option<vv_bgremove::Ben3Variant>,
+    pub unload_ben3: bool,
+    pub clear_ben3_cache: bool,
 }
 
 impl SettingsDialog {
@@ -83,16 +93,29 @@ impl SettingsDialog {
         self.capture.is_some()
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings) -> SettingsDialogResponse {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+        bg_status: &vv_bgremove::RuntimeStatus,
+        bg_download: &vv_bgremove::DownloadStatus,
+    ) -> SettingsDialogResponse {
         let mut response = SettingsDialogResponse {
             open: true,
             changed: false,
             pick_recording_dir: false,
+            pick_ben3_models_dir: false,
+            download_ben3: None,
+            cancel_ben3_download: false,
+            delete_ben3: None,
+            unload_ben3: false,
+            clear_ben3_cache: false,
         };
         response.changed |= self.capture_key(ctx, &mut settings.keymap);
+        let mut open = true;
         egui::Window::new(t!("settings.title"))
             .id(egui::Id::new("settings_window"))
-            .open(&mut response.open)
+            .open(&mut open)
             .collapsible(false)
             .default_size([640.0, 480.0])
             .show(ctx, |ui| {
@@ -121,6 +144,15 @@ impl SettingsDialog {
                         Section::Playback => {
                             response.changed |= playback_section(ui, settings);
                         }
+                        Section::AiModels => {
+                            ai_models_section(
+                                ui,
+                                settings,
+                                bg_status,
+                                bg_download,
+                                &mut response,
+                            );
+                        }
                         Section::Integrations => {
                             response.changed |= integrations_section(ui, settings, self.mcp_forced);
                         }
@@ -130,6 +162,7 @@ impl SettingsDialog {
                     });
                 });
             });
+        response.open = open;
         if !response.open {
             self.capture = None;
         }
@@ -613,4 +646,220 @@ fn playback_section(ui: &mut egui::Ui, settings: &mut Settings) -> bool {
         ui.label(egui::RichText::new(t!("settings.proxy_quality_note")).weak());
     });
     changed
+}
+
+fn ai_models_section(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    bg_status: &vv_bgremove::RuntimeStatus,
+    bg_download: &vv_bgremove::DownloadStatus,
+    response: &mut SettingsDialogResponse,
+) {
+    ui.strong(t!("bg_remove.title"));
+    ui.add_space(6.0);
+
+    // Custom local models directory.
+    let effective_dir = vv_bgremove::effective_models_dir(settings.ben3_models_dir.as_deref());
+    ui.label(t!("bg_remove.models_dir"));
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(effective_dir.display().to_string()).monospace(),
+            )
+            .truncate(),
+        );
+        if ui.button(t!("bg_remove.choose_dir")).clicked() {
+            response.pick_ben3_models_dir = true;
+        }
+        if ui
+            .add_enabled(
+                settings.ben3_models_dir.is_some(),
+                egui::Button::new(t!("bg_remove.reset_dir")),
+            )
+            .clicked()
+        {
+            settings.ben3_models_dir = None;
+            response.changed = true;
+        }
+    });
+
+    ui.add_space(8.0);
+    ui.label(t!("bg_remove.variant"));
+    for variant in vv_bgremove::Ben3Variant::ALL {
+        let label = match variant {
+            vv_bgremove::Ben3Variant::Fp16 => t!("bg_remove.variant_fp16"),
+            vv_bgremove::Ben3Variant::Fp32 => t!("bg_remove.variant_fp32"),
+        };
+        if ui
+            .radio_value(&mut settings.ben3_variant, variant, label)
+            .changed()
+        {
+            response.changed = true;
+        }
+    }
+
+    ui.add_space(6.0);
+    let selected = settings.ben3_variant;
+    let installed_size =
+        vv_bgremove::installed_model_size(settings.ben3_models_dir.as_deref(), selected);
+
+    match bg_download {
+        vv_bgremove::DownloadStatus::Downloading {
+            downloaded_bytes,
+            total_bytes,
+            ..
+        } => {
+            let done_mb = (*downloaded_bytes as f64 / 1_000_000.0) as u64;
+            let total_mb = ((*total_bytes).max(1) as f64 / 1_000_000.0) as u64;
+            let frac = (*downloaded_bytes as f64 / (*total_bytes).max(1) as f64) as f32;
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                        .desired_width(240.0)
+                        .text(t!("bg_remove.downloading", done = done_mb, total = total_mb)),
+                );
+                if ui.button(t!("bg_remove.cancel_download")).clicked() {
+                    response.cancel_ben3_download = true;
+                }
+            });
+        }
+        _ => {
+            ui.horizontal(|ui| {
+                if let Some(bytes) = installed_size {
+                    let mb = (bytes / 1_000_000).max(1);
+                    ui.colored_label(
+                        egui::Color32::from_rgb(100, 210, 130),
+                        t!("bg_remove.installed", mb = mb),
+                    );
+                    if ui.button(t!("bg_remove.delete_model")).clicked() {
+                        response.delete_ben3 = Some(selected);
+                    }
+                } else {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(235, 190, 80),
+                        t!("bg_remove.not_installed"),
+                    );
+                    if ui.button(t!("bg_remove.download")).clicked() {
+                        response.download_ben3 = Some(selected);
+                    }
+                }
+            });
+            if let vv_bgremove::DownloadStatus::Failed(err) = bg_download {
+                ui.colored_label(egui::Color32::from_rgb(235, 95, 95), err);
+            }
+        }
+    }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.strong(t!("bg_remove.memory_heading"));
+
+    ui.horizontal(|ui| {
+        ui.label(t!("bg_remove.preview_res"));
+        if ui
+            .radio_value(
+                &mut settings.ben3_preview_mask_size,
+                512,
+                t!("bg_remove.preview_res_low"),
+            )
+            .changed()
+        {
+            response.changed = true;
+        }
+        if ui
+            .radio_value(
+                &mut settings.ben3_preview_mask_size,
+                1024,
+                t!("bg_remove.preview_res_full"),
+            )
+            .changed()
+        {
+            response.changed = true;
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label(t!("bg_remove.cache_budget"));
+        if ui
+            .add(
+                egui::DragValue::new(&mut settings.ben3_mask_cache_mb)
+                    .range(4..=256)
+                    .suffix(" MB"),
+            )
+            .changed()
+        {
+            response.changed = true;
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label(t!("bg_remove.idle_unload"));
+        let choices: [(u64, Cow<'static, str>); 4] = [
+            (0, t!("bg_remove.idle_immediate")),
+            (15, t!("bg_remove.idle_secs", secs = 15)),
+            (30, t!("bg_remove.idle_secs", secs = 30)),
+            (60, t!("bg_remove.idle_secs", secs = 60)),
+        ];
+        let current_label = choices
+            .iter()
+            .find(|(s, _)| *s == settings.ben3_idle_unload_secs)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| t!("bg_remove.idle_secs", secs = settings.ben3_idle_unload_secs));
+        egui::ComboBox::from_id_salt("ben3_idle_unload")
+            .selected_text(current_label)
+            .show_ui(ui, |ui| {
+                for (secs, label) in &choices {
+                    if ui
+                        .selectable_label(settings.ben3_idle_unload_secs == *secs, label.as_ref())
+                        .clicked()
+                    {
+                        settings.ben3_idle_unload_secs = *secs;
+                        response.changed = true;
+                    }
+                }
+            });
+    });
+
+    ui.add_space(6.0);
+    let ram_label = if bg_status.model_loaded {
+        t!("bg_remove.status_loaded")
+    } else {
+        t!("bg_remove.status_unloaded")
+    };
+    let used_mb = bg_status.cache.bytes as f64 / (1024.0 * 1024.0);
+    let budget_mb = bg_status.cache.budget_bytes as f64 / (1024.0 * 1024.0);
+    ui.label(
+        egui::RichText::new(format!(
+            "{}  |  {}",
+            ram_label,
+            t!(
+                "bg_remove.cache_usage",
+                used = format!("{used_mb:.1}"),
+                budget = format!("{budget_mb:.0}"),
+                count = bg_status.cache.entries
+            )
+        ))
+        .weak(),
+    );
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                bg_status.model_loaded,
+                egui::Button::new(t!("bg_remove.unload_now")),
+            )
+            .clicked()
+        {
+            response.unload_ben3 = true;
+        }
+        if ui
+            .add_enabled(
+                bg_status.cache.entries > 0,
+                egui::Button::new(t!("bg_remove.clear_cache")),
+            )
+            .clicked()
+        {
+            response.clear_ben3_cache = true;
+        }
+    });
 }

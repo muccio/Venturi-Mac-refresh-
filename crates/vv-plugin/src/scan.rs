@@ -38,6 +38,15 @@ pub fn default_dirs() -> Vec<PathBuf> {
         // User dirs first: the first copy of a class id wins the scan dedupe.
         dirs.extend(home.map(|h| h.join("Library/Audio/Plug-Ins/VST3")));
         dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+    } else if cfg!(target_os = "windows") {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Programs/Common/VST3"));
+        }
+        if let Some(common) = std::env::var_os("CommonProgramFiles") {
+            dirs.push(PathBuf::from(common).join("VST3"));
+        } else {
+            dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
+        }
     } else {
         dirs.extend(home.map(|h| h.join(".vst3")));
         dirs.extend(["/usr/lib/vst3", "/usr/lib64/vst3", "/usr/local/lib/vst3"].map(PathBuf::from));

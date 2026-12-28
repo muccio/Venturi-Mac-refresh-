@@ -129,7 +129,21 @@ impl Library {
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
             .or_else(|| {
-                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+                #[cfg(windows)]
+                {
+                    std::env::var_os("LOCALAPPDATA")
+                        .filter(|d| !d.is_empty())
+                        .map(PathBuf::from)
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            })
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(|h| PathBuf::from(h).join(".local").join("share"))
             })?;
         Some(data.join("venturi").join("library"))
     }

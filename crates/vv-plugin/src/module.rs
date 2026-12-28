@@ -235,7 +235,7 @@ fn binary_path(bundle: &Path) -> Result<PathBuf, String> {
 }
 
 // VST3 bundle folders use `uname -m` names, which differ from Rust's ARCH.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 fn sdk_arch_dir(arch: &str, big_endian: bool) -> String {
     match (arch, big_endian) {
         ("x86", _) => "i386-linux".into(),
@@ -246,7 +246,7 @@ fn sdk_arch_dir(arch: &str, big_endian: bool) -> String {
 }
 
 // Falls back to any `*-linux` folder holding the binary (armv8l, i686, ...).
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 fn linux_binary(bundle: &Path, stem: &std::ffi::OsStr, arch_dir: &str) -> PathBuf {
     let contents = bundle.join("Contents");
     let file = so_file_name(stem);
@@ -264,7 +264,7 @@ fn linux_binary(bundle: &Path, stem: &std::ffi::OsStr, arch_dir: &str) -> PathBu
         .unwrap_or(mapped)
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 fn so_file_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
     let mut name = stem.to_os_string();
     name.push(".so");
@@ -382,7 +382,7 @@ fn open(bin: &Path) -> Result<(ManuallyDrop<libloading::Library>, *mut c_void), 
     ))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn open(bin: &Path) -> Result<(ManuallyDrop<libloading::Library>, *mut c_void), String> {
     use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
     // SAFETY: loading a plugin runs its initialisers; that is what hosting means.

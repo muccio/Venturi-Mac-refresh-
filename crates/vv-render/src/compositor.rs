@@ -111,6 +111,8 @@ pub struct Layer<'a> {
     /// Active masks of the clip (`EffectStack::masks`): where the layer
     /// shows, or for an adjustment where its processing does.
     pub masks: &'a [vv_core::MaskValue],
+    /// Optional 8-bit alpha matte computed by BEN3 for `FilterKind::BackgroundRemoval`.
+    pub bg_mask: Option<crate::bg_remove::BgMask<'a>>,
 }
 
 impl<'a> Layer<'a> {
@@ -123,6 +125,7 @@ impl<'a> Layer<'a> {
             filters: &[],
             blend: BlendMode::Normal,
             masks: &[],
+            bg_mask: None,
         }
     }
 }
@@ -173,7 +176,8 @@ fn filter_shader_id(kind: vv_core::FilterKind) -> f32 {
         | vv_core::FilterKind::GaussianBlur
         | vv_core::FilterKind::DropShadow
         | vv_core::FilterKind::Shadertoy
-        | vv_core::FilterKind::P5Canvas => 0.0,
+        | vv_core::FilterKind::P5Canvas
+        | vv_core::FilterKind::BackgroundRemoval => 0.0,
     }
 }
 
@@ -900,6 +904,7 @@ pub struct Compositor {
     pub shadertoy: crate::shadertoy::ShadertoyRunner,
     pub shadertoy_transition: crate::shadertoy_transition::ShadertoyTransitionRunner,
     pub p5: crate::p5_canvas::P5Runner,
+    pub bg_remove: crate::bg_remove::BgRemoveRunner,
 }
 
 #[derive(Default)]
@@ -1148,6 +1153,7 @@ impl Compositor {
         let shadertoy_transition =
             crate::shadertoy_transition::ShadertoyTransitionRunner::new(&device, work.format);
         let p5 = crate::p5_canvas::P5Runner::new(&device, work.format);
+        let bg_remove = crate::bg_remove::BgRemoveRunner::new(&device, work.format);
         let compositor = Self {
             device,
             queue,
@@ -1165,6 +1171,7 @@ impl Compositor {
             shadertoy,
             shadertoy_transition,
             p5,
+            bg_remove,
         };
         compositor.log_work_format();
         compositor
@@ -1717,9 +1724,92 @@ impl Compositor {
             filters,
             blend,
             masks,
+            bg_mask,
         } = layer;
         let blend = *blend;
         let is_adjustment = matches!(content, LayerContent::Adjustment);
+        // Apply BEN3 background matte in source space before transforms,
+        // drop shadows, blurs, or other filters so all downstream effects
+        // follow the cut-out silhouette.
+        if !is_adjustment
+            && let Some(mask) = *bg_mask
+            && let Some(bg_val) = filters
+                .iter()
+                .find(|f| f.kind == vv_core::FilterKind::BackgroundRemoval)
+                .and_then(|f| f.bg_remove)
+        {
+            let (ws_size, source_size) = match content {
+                LayerContent::Video { frame, source_size } => (
+                    WorkSpace::of_source((frame.width, frame.height), transform, output).size,
+                    *source_size,
+                ),
+                LayerContent::Texture {
+                    texture,
+                    source_size,
+                } => (
+                    WorkSpace::of_source((texture.width(), texture.height()), transform, output)
+                        .size,
+                    *source_size,
+                ),
+                LayerContent::Solid(_) | LayerContent::Text(_) | LayerContent::Adjustment => {
+                    ([output.width, output.height], output.timeline_size)
+                }
+            };
+            let src_tex = self.scratch_texture(ws_size[0], ws_size[1]);
+            let src_view = src_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let src_output = OutputFrame::exact(ws_size[0], ws_size[1]);
+            self.compose_layer(
+                rec,
+                &src_tex,
+                &src_view,
+                &Layer {
+                    content: *content,
+                    transform: Transform::default(),
+                    opacity: 1.0,
+                    filters: &[],
+                    blend: BlendMode::Normal,
+                    masks: &[],
+                    bg_mask: None,
+                },
+                src_output,
+                TRANSPARENT,
+                &mut true,
+            );
+
+            let matted_tex = self.scratch_texture(ws_size[0], ws_size[1]);
+            let matted_view = matted_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.bg_remove.render(
+                &self.device,
+                &self.queue,
+                &mut rec.encoder,
+                &src_view,
+                &matted_view,
+                mask,
+                bg_val,
+            );
+            rec.scratch.push(Some(src_tex));
+
+            let remaining: Vec<_> = filters
+                .iter()
+                .filter(|f| f.kind != vv_core::FilterKind::BackgroundRemoval)
+                .copied()
+                .collect();
+            let composed = Layer {
+                content: LayerContent::Texture {
+                    texture: &matted_tex,
+                    source_size,
+                },
+                transform: *transform,
+                opacity: *opacity,
+                filters: &remaining,
+                blend,
+                masks,
+                bg_mask: None,
+            };
+            self.compose_layer(rec, target, target_view, &composed, output, clear, first);
+            rec.scratch.push(Some(matted_tex));
+            return;
+        }
         let no_backdrop_view = rec.no_backdrop_view.clone();
         let backdrop_view = |backdrops: &mut Vec<Option<wgpu::Texture>>| {
             let texture = (blend != BlendMode::Normal || is_adjustment)

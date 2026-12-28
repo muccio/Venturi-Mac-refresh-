@@ -242,6 +242,9 @@ struct FilterPanelInfo {
     p5: Option<vv_core::P5Params>,
     p5_params: [f32; 4],
     p5_keys: [RowKeyframe; 4],
+    bg_remove: Option<vv_core::BackgroundRemovalParams>,
+    bg_remove_params: [f32; 4],
+    bg_remove_keys: [RowKeyframe; 4],
 }
 
 /// A clip's track composed by itself, for the auto balance: a
@@ -509,6 +512,10 @@ struct VenturiApp {
     seen_epoch: u64,
     /// `--mcp` on the command line: served whatever the setting says.
     mcp_forced: bool,
+    /// Lazy-loaded BEN3 ONNX background removal service (0 MB RAM until used).
+    bg_remove: std::sync::Arc<vv_bgremove::Ben3Service>,
+    /// Active background weights download, if any.
+    bg_downloader: Option<vv_bgremove::ModelDownloader>,
     #[cfg(target_os = "linux")]
     wayland_dnd: Option<wayland_dnd::WaylandDnd>,
     #[cfg(target_os = "macos")]
@@ -627,6 +634,8 @@ impl Default for VenturiApp {
             mcp: None,
             seen_epoch: 0,
             mcp_forced: false,
+            bg_remove: std::sync::Arc::new(vv_bgremove::Ben3Service::with_defaults()),
+            bg_downloader: None,
             #[cfg(target_os = "linux")]
             wayland_dnd: None,
             #[cfg(target_os = "macos")]
@@ -2185,7 +2194,11 @@ impl VenturiApp {
                 }
                 _ => 1,
             };
-            let mut provider = frame_provider::GpuCompounds::new(render_ahead, &self.compositor)
+            let mut bg_provider = PreviewBgProvider {
+                inner: render_ahead,
+                bg_service: &self.bg_remove,
+            };
+            let mut provider = frame_provider::GpuCompounds::new(&mut bg_provider, &self.compositor)
                 .with_preview_divisor(self.settings.preview_resolution.divisor());
             let track_layers = frame_provider::track_layers_at(
                 &self.session.project,
@@ -2232,7 +2245,7 @@ impl VenturiApp {
             .map(|c| &c.effects)
     }
 
-    /// The viewer's split view during a slip: `None` when no slip is in
+        /// The viewer's split view during a slip: `None` when no slip is in
     /// progress, `Some(None)` while its frames decode (the frame already shown
     /// stays).
     fn slip_split_layers(&mut self) -> Option<Option<Vec<frame_provider::OwnedLayer>>> {
@@ -2477,11 +2490,13 @@ impl VenturiApp {
     }
 
     fn show_settings_dialog(&mut self, ctx: &egui::Context) {
+        let bg_status = self.bg_remove.status();
+        let bg_download = self.ben3_download_status();
         let Some(dialog) = &mut self.settings_dialog else {
             return;
         };
         let before = self.settings.clone();
-        let response = dialog.show(ctx, &mut self.settings);
+        let response = dialog.show(ctx, &mut self.settings, &bg_status, &bg_download);
         if self.settings.mcp_enabled != before.mcp_enabled {
             self.apply_mcp_setting(ctx);
         }
@@ -2498,9 +2513,42 @@ impl VenturiApp {
                 dlg.pick_folder()
             });
         }
+        if response.pick_ben3_models_dir {
+            let start = self.settings.ben3_models_dir.clone().unwrap_or_else(|| {
+                vv_bgremove::effective_models_dir(None)
+            });
+            self.spawn_file_dialog(project_io::DialogKind::Ben3ModelsFolder, move |dlg| {
+                let dlg = if start.exists() {
+                    dlg.set_directory(start)
+                } else {
+                    dlg
+                };
+                dlg.pick_folder()
+            });
+        }
+        if let Some(variant) = response.download_ben3 {
+            self.start_ben3_download(ctx, variant);
+        }
+        if response.cancel_ben3_download
+            && let Some(dl) = &self.bg_downloader
+        {
+            dl.cancel();
+        }
+        if let Some(variant) = response.delete_ben3 {
+            self.bg_remove.request_unload();
+            self.bg_remove.clear_cache();
+            let _ = vv_bgremove::delete_model(self.settings.ben3_models_dir.as_deref(), variant);
+        }
+        if response.unload_ben3 {
+            self.bg_remove.request_unload();
+        }
+        if response.clear_ben3_cache {
+            self.bg_remove.clear_cache();
+        }
         if !response.changed {
             return;
         }
+        self.sync_bg_remove_settings();
         if self.settings.proxy() != before.proxy() {
             self.apply_proxy_settings();
         }
@@ -2518,6 +2566,57 @@ impl VenturiApp {
             render_ahead.set_cache_budget_bytes(self.settings.cache_budget_bytes);
         }
         self.persist_settings();
+    }
+
+    pub(crate) fn sync_bg_remove_settings(&self) {
+        self.bg_remove.update_config(
+            self.settings.ben3_config(),
+            self.settings.ben3_mask_cache_bytes(),
+        );
+    }
+
+    pub(crate) fn start_ben3_download(
+        &mut self,
+        ctx: &egui::Context,
+        variant: vv_bgremove::Ben3Variant,
+    ) {
+        if self.bg_downloader.as_ref().is_some_and(|d| !d.is_finished()) {
+            return;
+        }
+        let repaint_ctx = ctx.clone();
+        self.bg_downloader = Some(vv_bgremove::ModelDownloader::start(
+            self.settings.ben3_models_dir.as_deref(),
+            variant,
+            Some(std::sync::Arc::new(move || repaint_ctx.request_repaint())),
+        ));
+    }
+
+    pub(crate) fn ben3_download_status(&self) -> vv_bgremove::DownloadStatus {
+        self.bg_downloader
+            .as_ref()
+            .map(vv_bgremove::ModelDownloader::status)
+            .unwrap_or(vv_bgremove::DownloadStatus::Idle)
+    }
+
+    fn poll_ben3_download(&mut self, ctx: &egui::Context) {
+        let Some(dl) = &self.bg_downloader else {
+            return;
+        };
+        match dl.status() {
+            vv_bgremove::DownloadStatus::Completed { .. } => {
+                self.bg_downloader = None;
+                self.sync_bg_remove_settings();
+                ctx.request_repaint();
+            }
+            vv_bgremove::DownloadStatus::Cancelled => {
+                self.bg_downloader = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn open_ai_models_settings(&mut self) {
+        self.open_settings(settings_dialog::Section::AiModels);
     }
 
     /// A GPU decoder chosen explicitly that cannot open: the setting moves
@@ -4107,6 +4206,36 @@ fn frame_stride(shown_frames_only: bool, playing: bool, speed: f64) -> FrameIdx 
     }
 }
 
+struct PreviewBgProvider<'a> {
+    inner: &'a mut dyn frame_provider::FrameProvider,
+    bg_service: &'a vv_bgremove::Ben3Service,
+}
+
+impl frame_provider::FrameProvider for PreviewBgProvider<'_> {
+    fn frame_for(
+        &mut self,
+        project: &vv_core::Project,
+        clip: &vv_core::Clip,
+        timeline_frame: FrameIdx,
+    ) -> Result<Option<std::sync::Arc<vv_media::FrameYuv420>>, export::ExportError> {
+        self.inner.frame_for(project, clip, timeline_frame)
+    }
+
+    fn bg_remove_mask(
+        &mut self,
+        source_id: u64,
+        source_frame: FrameIdx,
+        frame: &vv_media::FrameYuv420,
+        params: &vv_core::BackgroundRemovalValue,
+    ) -> Result<Option<std::sync::Arc<vv_bgremove::AlphaMask>>, export::ExportError> {
+        Ok(self
+            .bg_service
+            .get_or_request(source_id, source_frame, params.hypothesis, || {
+                Some(frame_provider::frame_yuv_to_source_pixels(frame))
+            }))
+    }
+}
+
 impl eframe::App for VenturiApp {
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -4131,6 +4260,7 @@ impl eframe::App for VenturiApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.poll_ben3_download(ui.ctx());
         // With MCP on, the session lives in a slot shared with the agent's
         // host thread between frames (see `mcp_host`).
         self.mcp_checkout();
@@ -4838,6 +4968,7 @@ impl VenturiApp {
                         filters: Vec::new(),
                         blend: vv_core::BlendMode::Normal,
                         masks: Vec::new(),
+                        bg_mask: None,
                     };
                     self.show_composited(vec![layer], output);
                 }
@@ -5129,6 +5260,10 @@ fn main() -> eframe::Result<()> {
             }
             app.settings = settings;
             app.settings.language.apply();
+            let bg_ctx = cc.egui_ctx.clone();
+            app.bg_remove
+                .set_on_mask_ready(std::sync::Arc::new(move || bg_ctx.request_repaint()));
+            app.sync_bg_remove_settings();
             // Seeded even when empty so nothing scans on the UI thread.
             vv_plugin::set_installed(app.settings.vst3_plugins.clone().unwrap_or_default());
             if app.settings.needs_plugin_scan() {

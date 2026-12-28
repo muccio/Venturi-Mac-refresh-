@@ -1,6 +1,7 @@
 //! GPU compositor (wgpu) and title rasterization, see
 //! ARCHITECTURE.md § GPU compositing.
 
+pub mod bg_remove;
 pub mod compositor;
 pub mod p5_canvas;
 pub mod scopes;
@@ -9,6 +10,7 @@ pub mod shadertoy_transition;
 mod smooth_cut;
 pub mod text;
 
+pub use bg_remove::{BgMask, BgRemoveRunner};
 pub use compositor::{
     Compositor, Layer, LayerContent, OutputFrame, PooledTexture, YuvChroma, YuvFrame,
     device_limits, fit_output_size,

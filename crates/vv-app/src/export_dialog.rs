@@ -496,6 +496,7 @@ pub fn default_output_path(
     let dir = match project_path.and_then(Path::parent) {
         Some(dir) => dir.to_path_buf(),
         None => std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .unwrap_or_default(),
     };

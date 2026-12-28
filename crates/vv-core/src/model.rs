@@ -1120,6 +1120,7 @@ pub enum FilterKind {
     DropShadow,
     Shadertoy,
     P5Canvas,
+    BackgroundRemoval,
 }
 
 impl FilterKind {
@@ -1146,6 +1147,11 @@ impl FilterKind {
     /// Whether `ClipFilter::p5` applies to it.
     pub fn is_p5(self) -> bool {
         self == Self::P5Canvas
+    }
+
+    /// Whether `ClipFilter::bg_remove` applies to it.
+    pub fn is_bg_remove(self) -> bool {
+        self == Self::BackgroundRemoval
     }
 }
 
@@ -1471,6 +1477,93 @@ pub struct P5Value {
     pub source_frame: FrameIdx,
 }
 
+/// How the removed background area is filled by `FilterKind::BackgroundRemoval`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BgReplaceMode {
+    /// Cut out to transparent alpha so lower timeline tracks show through.
+    #[default]
+    Transparent,
+    /// Fill the removed background with `BackgroundRemovalParams::bg_color`.
+    SolidColor,
+}
+
+impl BgReplaceMode {
+    pub const ALL: [Self; 2] = [Self::Transparent, Self::SolidColor];
+}
+
+/// Parameters of the BEN3 AI background removal filter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundRemovalParams {
+    /// Alpha midpoint threshold (0.0..=1.0).
+    pub threshold: Keyframed<f32>,
+    /// Edge transition smoothness (0.01..=0.5).
+    pub softness: Keyframed<f32>,
+    /// Edge choke: positive erodes foreground halo, negative expands (-1.0..=1.0).
+    pub choke: Keyframed<f32>,
+    /// Edge feather blur radius in mask texels (0.0..=16.0).
+    pub feather: Keyframed<f32>,
+    /// Invert mask to keep background instead of foreground.
+    #[serde(default)]
+    pub invert: bool,
+    #[serde(default)]
+    pub bg_mode: BgReplaceMode,
+    #[serde(default = "default_bg_replace_color")]
+    pub bg_color: Rgba,
+    /// Optional manual hypothesis override (0..=2) for the multi-hypothesis FP32 model.
+    #[serde(default)]
+    pub hypothesis: Option<u8>,
+}
+
+fn default_bg_replace_color() -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 1.0,
+        b: 0.0,
+        a: 1.0,
+    }
+}
+
+impl Default for BackgroundRemovalParams {
+    fn default() -> Self {
+        Self {
+            threshold: Keyframed::constant(0.5),
+            softness: Keyframed::constant(0.12),
+            choke: Keyframed::constant(0.0),
+            feather: Keyframed::constant(1.0),
+            invert: false,
+            bg_mode: BgReplaceMode::Transparent,
+            bg_color: default_bg_replace_color(),
+            hypothesis: None,
+        }
+    }
+}
+
+impl BackgroundRemovalParams {
+    pub fn param_track_mut(&mut self, idx: usize) -> Option<&mut Keyframed<f32>> {
+        match idx {
+            0 => Some(&mut self.threshold),
+            1 => Some(&mut self.softness),
+            2 => Some(&mut self.choke),
+            3 => Some(&mut self.feather),
+            _ => None,
+        }
+    }
+}
+
+/// Evaluated BEN3 background removal parameters at one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackgroundRemovalValue {
+    pub threshold: f32,
+    pub softness: f32,
+    pub choke: f32,
+    pub feather: f32,
+    pub invert: bool,
+    pub bg_mode: BgReplaceMode,
+    pub bg_color: Rgba,
+    pub hypothesis: Option<u8>,
+    pub source_frame: FrameIdx,
+}
+
 /// A filter applied to a clip. The order in the `Vec` of
 /// `EffectStack::filters` is the order of application, configurable
 /// by the user (several filters on the same clip, in a sequence they choose);
@@ -1501,6 +1594,9 @@ pub struct ClipFilter {
     /// P5.js creative coding canvas parameters.
     #[serde(default)]
     pub p5: Option<P5Params>,
+    /// BEN3 AI background removal parameters.
+    #[serde(default)]
+    pub bg_remove: Option<BackgroundRemovalParams>,
 }
 
 /// `ClipFilter` as saved, older files included.
@@ -1526,6 +1622,8 @@ struct StoredClipFilter {
     shadertoy: Option<ShadertoyParams>,
     #[serde(default)]
     p5: Option<P5Params>,
+    #[serde(default)]
+    bg_remove: Option<BackgroundRemovalParams>,
 }
 
 fn default_shadow_offset() -> [Keyframed<f32>; 2] {
@@ -1552,6 +1650,7 @@ enum StoredFilterKind {
     DropShadow,
     Shadertoy,
     P5Canvas,
+    BackgroundRemoval,
 }
 
 impl From<StoredClipFilter> for ClipFilter {
@@ -1568,6 +1667,7 @@ impl From<StoredClipFilter> for ClipFilter {
             StoredFilterKind::DropShadow => (FilterKind::DropShadow, stored.grade),
             StoredFilterKind::Shadertoy => (FilterKind::Shadertoy, stored.grade),
             StoredFilterKind::P5Canvas => (FilterKind::P5Canvas, stored.grade),
+            StoredFilterKind::BackgroundRemoval => (FilterKind::BackgroundRemoval, stored.grade),
         };
         Self {
             kind,
@@ -1581,6 +1681,7 @@ impl From<StoredClipFilter> for ClipFilter {
             color: stored.color,
             shadertoy: stored.shadertoy,
             p5: stored.p5,
+            bg_remove: stored.bg_remove,
         }
     }
 }
@@ -1602,6 +1703,7 @@ pub struct FilterValue {
     pub color: Rgba,
     pub shadertoy: Option<ShadertoyValue>,
     pub p5: Option<P5Value>,
+    pub bg_remove: Option<BackgroundRemovalValue>,
 }
 
 impl FilterValue {
@@ -1617,6 +1719,7 @@ impl FilterValue {
             color: Rgba::BLACK,
             shadertoy: None,
             p5: None,
+            bg_remove: None,
         }
     }
 }
@@ -1640,6 +1743,11 @@ impl ClipFilter {
         } else {
             None
         };
+        let bg_remove = if kind == FilterKind::BackgroundRemoval {
+            Some(BackgroundRemovalParams::default())
+        } else {
+            None
+        };
         Self {
             kind,
             enabled: true,
@@ -1652,6 +1760,7 @@ impl ClipFilter {
             color: Rgba::BLACK,
             shadertoy,
             p5,
+            bg_remove,
         }
     }
 
@@ -1694,6 +1803,22 @@ impl ClipFilter {
         } else {
             None
         };
+        let bg_remove = if self.kind == FilterKind::BackgroundRemoval {
+            let p = self.bg_remove.as_ref().cloned().unwrap_or_default();
+            Some(BackgroundRemovalValue {
+                threshold: p.threshold.value_at(frame).clamp(0.0, 1.0),
+                softness: p.softness.value_at(frame).clamp(0.001, 0.5),
+                choke: p.choke.value_at(frame).clamp(-1.0, 1.0),
+                feather: p.feather.value_at(frame).clamp(0.0, 16.0),
+                invert: p.invert,
+                bg_mode: p.bg_mode,
+                bg_color: p.bg_color,
+                hypothesis: p.hypothesis,
+                source_frame: frame,
+            })
+        } else {
+            None
+        };
         FilterValue {
             kind: self.kind,
             radius: self.radius.value_at(frame),
@@ -1708,6 +1833,7 @@ impl ClipFilter {
             color: self.color,
             shadertoy,
             p5,
+            bg_remove,
         }
     }
 }
@@ -3741,3 +3867,7 @@ mod shadertoy_tests;
 #[cfg(test)]
 #[path = "tests/model_p5.rs"]
 mod p5_tests;
+
+#[cfg(test)]
+#[path = "tests/model_bg_remove.rs"]
+mod bg_remove_tests;

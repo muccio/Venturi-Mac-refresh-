@@ -60,6 +60,7 @@ fn p5_canvas_renders_pixels_for_all_presets() {
             filters: std::slice::from_ref(&filter_val),
             blend: vv_core::BlendMode::Normal,
             masks: &[],
+            bg_mask: None,
         };
 
         let output = crate::OutputFrame::exact(64, 64)
@@ -94,6 +95,7 @@ fn p5_canvas_renders_distinct_pixels_with_zero_audio_for_all_presets() {
         filters: &[],
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let zero_audio_output = crate::OutputFrame::exact(64, 64)
@@ -121,6 +123,7 @@ fn p5_canvas_renders_distinct_pixels_with_zero_audio_for_all_presets() {
             filters: std::slice::from_ref(&filter_val),
             blend: vv_core::BlendMode::Normal,
             masks: &[],
+            bg_mask: None,
         };
 
         let pixels = compositor.render_layers(&[filtered_layer], zero_audio_output);
@@ -164,6 +167,7 @@ fn p5_canvas_chains_into_shadertoy() {
         filters: &filters,
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let output = crate::OutputFrame::exact(64, 64)

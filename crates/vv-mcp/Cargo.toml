@@ -8,7 +8,6 @@ workspace = true
 
 [dependencies]
 base64 = "0.22"
-libc = "0.2"
 png = "0.18"
 rmcp = { version = "3.4.1", features = ["server", "macros", "transport-io"] }
 schemars = "1"
@@ -18,6 +17,9 @@ tokio = { version = "1", features = ["sync", "rt", "io-std", "net", "macros", "f
 vv-core = { path = "../vv-core" }
 vv-render = { path = "../vv-render" }
 vv-session = { path = "../vv-session" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rmcp = { version = "3.4.1", features = ["client"] }

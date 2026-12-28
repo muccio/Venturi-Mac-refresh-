@@ -1548,6 +1548,19 @@ impl VenturiApp {
                         RowKeyframe::of(&p.params[2], frame, in_clip),
                         RowKeyframe::of(&p.params[3], frame, in_clip),
                     ]),
+                    bg_remove: f.bg_remove.clone(),
+                    bg_remove_params: f.bg_remove.as_ref().map_or([0.5, 0.12, 0.0, 1.0], |b| [
+                        b.threshold.value_at(frame),
+                        b.softness.value_at(frame),
+                        b.choke.value_at(frame),
+                        b.feather.value_at(frame),
+                    ]),
+                    bg_remove_keys: f.bg_remove.as_ref().map_or([RowKeyframe::NONE; 4], |b| [
+                        RowKeyframe::of(&b.threshold, frame, in_clip),
+                        RowKeyframe::of(&b.softness, frame, in_clip),
+                        RowKeyframe::of(&b.choke, frame, in_clip),
+                        RowKeyframe::of(&b.feather, frame, in_clip),
+                    ]),
                 })
                 .collect(),
             blend_mode: clip.effects.blend_mode,
@@ -2307,6 +2320,10 @@ impl VenturiApp {
                                                     let mut new_p5_preset: Option<vv_core::P5Preset> = None;
                                                     let mut new_p5_code: Option<String> = None;
                                                     let mut new_p5_blend: Option<vv_core::P5BlendMode> = None;
+                                                    let mut new_bg_invert: Option<bool> = None;
+                                                    let mut new_bg_mode: Option<vv_core::BgReplaceMode> = None;
+                                                    let mut new_bg_color: Option<vv_core::Rgba> = None;
+                                                    let mut new_bg_hypothesis: Option<Option<u8>> = None;
                                                     let mut keyframes: Vec<(KeyframeEdit, vv_core::KeyframeTarget)> = Vec::new();
                                                     let mut goto = None;
                                                     if kind.has_amount() {
@@ -2568,6 +2585,177 @@ impl VenturiApp {
                                                             }
                                                         }
                                                     }
+                                                    if kind == vv_core::FilterKind::BackgroundRemoval {
+                                                        let bg_cfg = self.settings.ben3_config();
+                                                        let installed = vv_bgremove::is_model_installed(
+                                                            bg_cfg.custom_models_dir.as_deref(),
+                                                            bg_cfg.variant,
+                                                        );
+                                                        let dl_status = self.ben3_download_status();
+                                                        let rt_status = self.bg_remove.status();
+
+                                                        match &dl_status {
+                                                            vv_bgremove::DownloadStatus::Downloading {
+                                                                downloaded_bytes,
+                                                                total_bytes,
+                                                                ..
+                                                            } => {
+                                                                let done_mb = (*downloaded_bytes as f64 / 1_000_000.0) as u64;
+                                                                let total_mb = ((*total_bytes).max(1) as f64 / 1_000_000.0) as u64;
+                                                                let frac = (*downloaded_bytes as f64 / (*total_bytes).max(1) as f64) as f32;
+                                                                ui.horizontal(|ui| {
+                                                                    ui.add(
+                                                                        egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                                                                            .desired_width(150.0)
+                                                                            .text(t!("bg_remove.downloading", done = done_mb, total = total_mb)),
+                                                                    );
+                                                                    if ui.small_button(t!("bg_remove.cancel_download")).clicked()
+                                                                        && let Some(dl) = &self.bg_downloader
+                                                                    {
+                                                                        dl.cancel();
+                                                                    }
+                                                                });
+                                                            }
+                                                            _ if !installed => {
+                                                                ui.colored_label(
+                                                                    egui::Color32::from_rgb(235, 190, 80),
+                                                                    t!("bg_remove.not_installed"),
+                                                                );
+                                                                ui.horizontal(|ui| {
+                                                                    let btn_text = format!(
+                                                                        "{} ({} ~{} MB)",
+                                                                        t!("bg_remove.download"),
+                                                                        bg_cfg.variant.id().to_uppercase(),
+                                                                        bg_cfg.variant.approx_size_mb()
+                                                                    );
+                                                                    if ui.button(btn_text).clicked() {
+                                                                        let ctx = ui.ctx().clone();
+                                                                        self.start_ben3_download(&ctx, bg_cfg.variant);
+                                                                    }
+                                                                    if ui.small_button(t!("bg_remove.open_settings")).clicked() {
+                                                                        self.open_ai_models_settings();
+                                                                    }
+                                                                });
+                                                                if let vv_bgremove::DownloadStatus::Failed(err) = &dl_status {
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), err);
+                                                                }
+                                                            }
+                                                            _ => {
+                                                                ui.horizontal(|ui| {
+                                                                    if rt_status.busy {
+                                                                        ui.spinner();
+                                                                        ui.label(egui::RichText::new(t!("bg_remove.computing")).weak());
+                                                                    } else if rt_status.model_loaded {
+                                                                        ui.label(egui::RichText::new(t!("bg_remove.status_loaded")).weak());
+                                                                        if ui.small_button(t!("bg_remove.unload_now")).clicked() {
+                                                                            self.bg_remove.request_unload();
+                                                                        }
+                                                                    } else {
+                                                                        ui.label(egui::RichText::new(t!("bg_remove.status_unloaded")).weak());
+                                                                    }
+                                                                    if ui.small_button(t!("bg_remove.open_settings")).clicked() {
+                                                                        self.open_ai_models_settings();
+                                                                    }
+                                                                });
+                                                                if let Some(err) = &rt_status.last_error {
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), err);
+                                                                }
+                                                            }
+                                                        }
+
+                                                        ui.add_space(4.0);
+                                                        let bg = filter.bg_remove.clone().unwrap_or_default();
+                                                        let param_specs: [(usize, std::borrow::Cow<'static, str>, std::ops::RangeInclusive<f32>, f64, usize); 4] = [
+                                                            (0, t!("bg_remove.threshold"), 0.0..=1.0, 0.01, 2),
+                                                            (1, t!("bg_remove.softness"), 0.01..=0.5, 0.005, 3),
+                                                            (2, t!("bg_remove.choke"), -1.0..=1.0, 0.01, 2),
+                                                            (3, t!("bg_remove.feather"), 0.0..=16.0, 0.1, 1),
+                                                        ];
+                                                        for (idx, label, range, speed, decimals) in param_specs {
+                                                            let mut val = filter.bg_remove_params[idx];
+                                                            let key = filter.bg_remove_keys[idx];
+                                                            let row = param_row(ui, &label, Some(key), |ui| {
+                                                                slider_field(ui, &mut val, range, speed, decimals)
+                                                            });
+                                                            let target = vv_core::KeyframeTarget::FilterParam(kind, idx);
+                                                            if row.changed {
+                                                                keyframes.push((KeyframeEdit::Set(vv_core::KeyframeValue::FilterParam(kind, idx, val)), target));
+                                                            }
+                                                            if row.toggled_keyframe {
+                                                                keyframes.push((KeyframeEdit::Toggle(key.on_keyframe), target));
+                                                            }
+                                                            goto = goto.or(row.goto);
+                                                        }
+
+                                                        let mut invert = bg.invert;
+                                                        if ui.checkbox(&mut invert, t!("bg_remove.invert")).changed() {
+                                                            new_bg_invert = Some(invert);
+                                                        }
+
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(t!("bg_remove.bg_mode"));
+                                                            let mode_label = |m: vv_core::BgReplaceMode| match m {
+                                                                vv_core::BgReplaceMode::Transparent => t!("bg_remove.mode_transparent"),
+                                                                vv_core::BgReplaceMode::SolidColor => t!("bg_remove.mode_solid"),
+                                                            };
+                                                            egui::ComboBox::from_id_salt("bg_remove_mode")
+                                                                .selected_text(mode_label(bg.bg_mode))
+                                                                .show_ui(ui, |ui| {
+                                                                    for mode in vv_core::BgReplaceMode::ALL {
+                                                                        if ui.selectable_label(bg.bg_mode == mode, mode_label(mode)).clicked() {
+                                                                            new_bg_mode = Some(mode);
+                                                                        }
+                                                                    }
+                                                                });
+                                                        });
+
+                                                        if bg.bg_mode == vv_core::BgReplaceMode::SolidColor {
+                                                            ui.horizontal(|ui| {
+                                                                ui.label(t!("bg_remove.bg_color"));
+                                                                let mut rgba = [
+                                                                    (bg.bg_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                    (bg.bg_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                    (bg.bg_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                    (bg.bg_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                ];
+                                                                let mut color32 = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                                                                if egui::color_picker::color_edit_button_srgba(
+                                                                    ui,
+                                                                    &mut color32,
+                                                                    egui::color_picker::Alpha::Opaque,
+                                                                )
+                                                                .changed()
+                                                                {
+                                                                    rgba = color32.to_srgba_unmultiplied();
+                                                                    new_bg_color = Some(vv_core::Rgba {
+                                                                        r: rgba[0] as f32 / 255.0,
+                                                                        g: rgba[1] as f32 / 255.0,
+                                                                        b: rgba[2] as f32 / 255.0,
+                                                                        a: rgba[3] as f32 / 255.0,
+                                                                    });
+                                                                }
+                                                            });
+                                                        }
+
+                                                        if bg_cfg.variant.supports_hypotheses() {
+                                                            ui.horizontal(|ui| {
+                                                                ui.label(t!("bg_remove.hypothesis"));
+                                                                let hyp_label = |h: Option<u8>| match h {
+                                                                    None => t!("bg_remove.hypothesis_auto"),
+                                                                    Some(i) => format!("#{}", i + 1).into(),
+                                                                };
+                                                                egui::ComboBox::from_id_salt("bg_remove_hyp")
+                                                                    .selected_text(hyp_label(bg.hypothesis))
+                                                                    .show_ui(ui, |ui| {
+                                                                        for opt in [None, Some(0), Some(1), Some(2)] {
+                                                                            if ui.selectable_label(bg.hypothesis == opt, hyp_label(opt)).clicked() {
+                                                                                new_bg_hypothesis = Some(opt);
+                                                                            }
+                                                                        }
+                                                                    });
+                                                            });
+                                                        }
+                                                    }
                                                     if kind.has_grade() {
                                                         if self.settings.panels.color_window_open {
                                                             ui.label(egui::RichText::new(t!("color.in_window")).weak());
@@ -2604,6 +2792,10 @@ impl VenturiApp {
                                                         && new_p5_preset.is_none()
                                                         && new_p5_code.is_none()
                                                         && new_p5_blend.is_none()
+                                                        && new_bg_invert.is_none()
+                                                        && new_bg_mode.is_none()
+                                                        && new_bg_color.is_none()
+                                                        && new_bg_hypothesis.is_none()
                                                         && keyframes.is_empty()
                                                         && enabled == filter.enabled
                                                     {
@@ -2679,6 +2871,21 @@ impl VenturiApp {
                                                         if reset {
                                                             own.p5 = defaults.p5;
                                                         }
+                                                        if let Some(inv) = new_bg_invert {
+                                                            own.bg_remove.get_or_insert_with(Default::default).invert = inv;
+                                                        }
+                                                        if let Some(mode) = new_bg_mode {
+                                                            own.bg_remove.get_or_insert_with(Default::default).bg_mode = mode;
+                                                        }
+                                                        if let Some(color) = new_bg_color {
+                                                            own.bg_remove.get_or_insert_with(Default::default).bg_color = color;
+                                                        }
+                                                        if let Some(hyp) = new_bg_hypothesis {
+                                                            own.bg_remove.get_or_insert_with(Default::default).hypothesis = hyp;
+                                                        }
+                                                        if reset {
+                                                            own.bg_remove = defaults.bg_remove;
+                                                        }
                                                         let mut pending_keyframes = Vec::new();
                                                         for (edit, target) in &keyframes {
                                                             let own = &mut new_filters[pos];
@@ -2706,6 +2913,20 @@ impl VenturiApp {
                                                                         } else {
                                                                             pending_keyframes.push(upsert_keyframe(clip_ref, t.source_frame, vv_core::KeyframeValue::FilterParam(kind, idx, v)));
                                                                         }
+                                                                    } else if let Some(p) = &mut own.p5 {
+                                                                        if p.params[idx].is_constant() {
+                                                                            p.params[idx].default = v;
+                                                                        } else {
+                                                                            pending_keyframes.push(upsert_keyframe(clip_ref, t.source_frame, vv_core::KeyframeValue::FilterParam(kind, idx, v)));
+                                                                        }
+                                                                    } else if let Some(b) = &mut own.bg_remove
+                                                                        && let Some(track) = b.param_track_mut(idx)
+                                                                    {
+                                                                        if track.is_constant() {
+                                                                            track.default = v;
+                                                                        } else {
+                                                                            pending_keyframes.push(upsert_keyframe(clip_ref, t.source_frame, vv_core::KeyframeValue::FilterParam(kind, idx, v)));
+                                                                        }
                                                                     }
                                                                 }
                                                                 KeyframeEdit::Set(value) => {
@@ -2729,7 +2950,21 @@ impl VenturiApp {
                                                                             vv_core::KeyframeValue::FilterGrow(kind, own.grow.value_at(t.source_frame))
                                                                         }
                                                                         vv_core::KeyframeTarget::FilterParam(_, idx) => {
-                                                                            let val = own.shadertoy.as_ref().map_or(0.0, |s| s.params[*idx].value_at(t.source_frame));
+                                                                            let val = if let Some(s) = own.shadertoy.as_ref() {
+                                                                                s.params[*idx].value_at(t.source_frame)
+                                                                            } else if let Some(p) = own.p5.as_ref() {
+                                                                                p.params[*idx].value_at(t.source_frame)
+                                                                            } else if let Some(b) = own.bg_remove.as_ref() {
+                                                                                match *idx {
+                                                                                    0 => b.threshold.value_at(t.source_frame),
+                                                                                    1 => b.softness.value_at(t.source_frame),
+                                                                                    2 => b.choke.value_at(t.source_frame),
+                                                                                    3 => b.feather.value_at(t.source_frame),
+                                                                                    _ => 0.0,
+                                                                                }
+                                                                            } else {
+                                                                                0.0
+                                                                            };
                                                                             vv_core::KeyframeValue::FilterParam(kind, *idx, val)
                                                                         }
                                                                         _ => vv_core::KeyframeValue::FilterDirection(kind, own.direction.value_at(t.source_frame)),

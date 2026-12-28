@@ -2438,6 +2438,11 @@ pub fn target_track_mut(
                 .and_then(|f| f.p5.as_mut())
                 .and_then(|p| p.params.get_mut(idx))
         }
+        KeyframeTarget::FilterParam(FilterKind::BackgroundRemoval, idx) => {
+            filter_mut(effects, FilterKind::BackgroundRemoval)
+                .and_then(|f| f.bg_remove.as_mut())
+                .and_then(|b| b.param_track_mut(idx))
+        }
         KeyframeTarget::Grade(param) => grade_track_mut(effects, param),
         KeyframeTarget::Mask(index, param) => mask_track_mut(effects, index, param),
         _ => None,
@@ -2493,6 +2498,11 @@ fn take_keyframe(
             FilterKind::P5Canvas => filter_mut(effects, kind)
                 .and_then(|f| f.p5.as_mut())
                 .and_then(|p| p.params.get_mut(idx))
+                .and_then(|t| t.remove_at(frame))
+                .map(|(v, i)| (KeyframeValue::FilterParam(kind, idx, v), i)),
+            FilterKind::BackgroundRemoval => filter_mut(effects, kind)
+                .and_then(|f| f.bg_remove.as_mut())
+                .and_then(|b| b.param_track_mut(idx))
                 .and_then(|t| t.remove_at(frame))
                 .map(|(v, i)| (KeyframeValue::FilterParam(kind, idx, v), i)),
             _ => None,
@@ -2572,6 +2582,14 @@ fn put_keyframe(
                     param.upsert(frame, v, interpolation);
                 }
             }
+            FilterKind::BackgroundRemoval => {
+                if let Some(filter) = filter_mut(effects, kind)
+                    && let Some(b) = filter.bg_remove.as_mut()
+                    && let Some(param) = b.param_track_mut(idx)
+                {
+                    param.upsert(frame, v, interpolation);
+                }
+            }
             _ => {}
         },
         KeyframeValue::Grade(param, v) => {
@@ -2629,6 +2647,10 @@ fn set_keyframe_interpolation(
             FilterKind::P5Canvas => filter_mut(effects, kind)
                 .and_then(|f| f.p5.as_mut())
                 .and_then(|p| p.params.get_mut(idx))
+                .and_then(|t| t.set_interpolation(frame, interpolation)),
+            FilterKind::BackgroundRemoval => filter_mut(effects, kind)
+                .and_then(|f| f.bg_remove.as_mut())
+                .and_then(|b| b.param_track_mut(idx))
                 .and_then(|t| t.set_interpolation(frame, interpolation)),
             _ => None,
         },

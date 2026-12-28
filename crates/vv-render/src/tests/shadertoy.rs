@@ -44,6 +44,7 @@ fn render_layer_with_shadertoy_produces_pixels() {
         filters: std::slice::from_ref(&filter_val),
         blend: vv_core::BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     };
 
     let output = crate::OutputFrame::exact(64, 64)

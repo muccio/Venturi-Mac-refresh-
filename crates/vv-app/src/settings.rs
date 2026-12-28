@@ -662,6 +662,17 @@ pub struct Settings {
     pub recording_dir: Option<PathBuf>,
     /// Serve MCP on a local socket for `vv-app mcp --attach`.
     pub mcp_enabled: bool,
+    /// Custom local directory for downloaded BEN3 ONNX weights; `None` uses
+    /// the platform default data directory.
+    pub ben3_models_dir: Option<PathBuf>,
+    /// Selected BEN3 ONNX precision (FP16 default for minimal footprint).
+    pub ben3_variant: vv_bgremove::Ben3Variant,
+    /// Preview alpha mask resolution (512 = 256 KiB/frame, 1024 = 1 MiB/frame).
+    pub ben3_preview_mask_size: u32,
+    /// Maximum RAM budget for the 8-bit alpha mask LRU cache, in MiB.
+    pub ben3_mask_cache_mb: u32,
+    /// Seconds of idle time before the ONNX session is dropped from RAM.
+    pub ben3_idle_unload_secs: u64,
 }
 
 /// Largest size the editor composes at, as a fraction of the timeline's
@@ -734,6 +745,11 @@ impl Default for Settings {
             recording_format: None,
             recording_dir: None,
             mcp_enabled: false,
+            ben3_models_dir: None,
+            ben3_variant: vv_bgremove::Ben3Variant::Fp16,
+            ben3_preview_mask_size: 512,
+            ben3_mask_cache_mb: 32,
+            ben3_idle_unload_secs: vv_bgremove::DEFAULT_IDLE_UNLOAD_SECS,
         }
     }
 }
@@ -747,6 +763,19 @@ impl Settings {
     pub fn hw_decode_budget_bytes(&self) -> usize {
         self.hw_decode_budget_bytes
             .unwrap_or_else(crate::hw_decode::default_budget_bytes)
+    }
+
+    pub fn ben3_config(&self) -> vv_bgremove::Ben3Config {
+        vv_bgremove::Ben3Config {
+            custom_models_dir: self.ben3_models_dir.clone(),
+            variant: self.ben3_variant,
+            preview_mask_size: self.ben3_preview_mask_size.clamp(256, 1024),
+            idle_unload_secs: self.ben3_idle_unload_secs,
+        }
+    }
+
+    pub fn ben3_mask_cache_bytes(&self) -> usize {
+        (self.ben3_mask_cache_mb.clamp(4, 256) as usize) * 1024 * 1024
     }
 
     pub fn add_recent_project(&mut self, path: PathBuf) {
@@ -816,6 +845,16 @@ struct SettingsFile {
     recording_dir: Option<PathBuf>,
     #[serde(default)]
     mcp_enabled: Option<bool>,
+    #[serde(default)]
+    ben3_models_dir: Option<PathBuf>,
+    #[serde(default)]
+    ben3_variant: Option<vv_bgremove::Ben3Variant>,
+    #[serde(default)]
+    ben3_preview_mask_size: Option<u32>,
+    #[serde(default)]
+    ben3_mask_cache_mb: Option<u32>,
+    #[serde(default)]
+    ben3_idle_unload_secs: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -934,7 +973,23 @@ impl Settings {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            .or_else(|| {
+                #[cfg(windows)]
+                {
+                    std::env::var_os("APPDATA")
+                        .filter(|d| !d.is_empty())
+                        .map(PathBuf::from)
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            })
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(|h| PathBuf::from(h).join(".config"))
+            })?;
         Some(config.join("venturi").join("settings.json"))
     }
 
@@ -1008,6 +1063,19 @@ impl Settings {
         settings.vst3_plugins = (scanned || !plugins.is_empty()).then_some(plugins);
         settings.vst3_blocklist = readable_entries(file.vst3_blocklist);
         settings.mcp_enabled = file.mcp_enabled.unwrap_or(false);
+        settings.ben3_models_dir = file.ben3_models_dir;
+        settings.ben3_variant = file.ben3_variant.unwrap_or(settings.ben3_variant);
+        settings.ben3_preview_mask_size = file
+            .ben3_preview_mask_size
+            .unwrap_or(settings.ben3_preview_mask_size)
+            .clamp(256, 1024);
+        settings.ben3_mask_cache_mb = file
+            .ben3_mask_cache_mb
+            .unwrap_or(settings.ben3_mask_cache_mb)
+            .clamp(4, 256);
+        settings.ben3_idle_unload_secs = file
+            .ben3_idle_unload_secs
+            .unwrap_or(settings.ben3_idle_unload_secs);
         let defaults = PanelLayout::default();
         settings.panels = PanelLayout {
             media_pool_open: file
@@ -1131,6 +1199,11 @@ impl Settings {
             recording_format: self.recording_format.map(|f| f.id().to_owned()),
             recording_dir: self.recording_dir.clone(),
             mcp_enabled: Some(self.mcp_enabled),
+            ben3_models_dir: self.ben3_models_dir.clone(),
+            ben3_variant: Some(self.ben3_variant),
+            ben3_preview_mask_size: Some(self.ben3_preview_mask_size),
+            ben3_mask_cache_mb: Some(self.ben3_mask_cache_mb),
+            ben3_idle_unload_secs: Some(self.ben3_idle_unload_secs),
         };
         let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {

@@ -1,0 +1,42 @@
+name: Build Windows Standalone
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache key
+        id: cache-key
+        shell: pwsh
+        run: |
+          $content = (Get-Content Cargo.toml | Where-Object { $_ -notmatch '^version = ' }) + (Get-Content .cargo/config.toml)
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes(($content -join "`n"))
+          $hash = ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))).Replace("-", "").ToLower().Substring(0, 16)
+          "hash=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: win-${{ steps.cache-key.outputs.hash }}
+
+      - name: Ensure LLVM / libclang
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
+            choco install llvm -y --no-progress
+          }
+
+      - name: Build standalone Windows bundle
+        shell: pwsh
+        run: pwsh -File scripts/build-windows.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Venturi-windows-x86_64
+          path: target/windows/Venturi-windows-x86_64.zip
+          if-no-files-found: error

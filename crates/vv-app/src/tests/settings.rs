@@ -538,3 +538,25 @@ fn the_scanned_state_is_written_as_before() {
         (serde_json::json!([]), serde_json::json!(true))
     );
 }
+
+#[test]
+fn ben3_settings_roundtrip_with_custom_directory() {
+    let dir = TempDir::new("vv-settings-ben3");
+    let path = dir.join("settings.json");
+    let custom_dir = dir.join("custom-models");
+    let settings = Settings {
+        ben3_models_dir: Some(custom_dir.clone()),
+        ben3_variant: vv_bgremove::Ben3Variant::Fp32,
+        ben3_preview_mask_size: 1024,
+        ben3_mask_cache_mb: 64,
+        ben3_idle_unload_secs: 15,
+        ..Default::default()
+    };
+    settings.save(&path).unwrap();
+    let loaded = Settings::load(&path);
+    assert_eq!(loaded.ben3_models_dir, Some(custom_dir));
+    assert_eq!(loaded.ben3_variant, vv_bgremove::Ben3Variant::Fp32);
+    assert_eq!(loaded.ben3_preview_mask_size, 1024);
+    assert_eq!(loaded.ben3_mask_cache_mb, 64);
+    assert_eq!(loaded.ben3_idle_unload_secs, 15);
+}

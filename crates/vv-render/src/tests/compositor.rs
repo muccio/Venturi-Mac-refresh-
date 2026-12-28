@@ -643,6 +643,7 @@ fn black_and_white_flattens_a_solid_layer_to_its_luma() {
             filters: BLACK_AND_WHITE,
             blend: BlendMode::Normal,
             masks: &[],
+            bg_mask: None,
         }],
         OutputFrame::exact(4, 4),
     );
@@ -849,6 +850,7 @@ fn a_semitransparent_texture_layer_is_not_faded_twice() {
             filters: &[],
             blend: BlendMode::Normal,
             masks: &[],
+            bg_mask: None,
         }],
         output,
     );
@@ -971,6 +973,7 @@ fn layer_opacity_blends_with_what_is_below() {
                 filters: &[],
                 blend: BlendMode::Normal,
                 masks: &[],
+                bg_mask: None,
             },
         ],
         OutputFrame::exact(4, 4),
@@ -999,6 +1002,7 @@ fn layer_opacity_blends_with_what_is_below() {
                 filters: &[],
                 blend: BlendMode::Normal,
                 masks: &[],
+                bg_mask: None,
             },
         ],
         OutputFrame::exact(4, 4),
@@ -1277,6 +1281,7 @@ fn a_blend_mode_combines_the_layer_with_what_is_below() {
                     filters: &[],
                     blend: mode,
                     masks: &[],
+                    bg_mask: None,
                 },
             ],
             output,
@@ -1312,6 +1317,7 @@ fn a_blended_layer_leaves_the_backdrop_where_it_does_not_cover() {
                 filters: &[],
                 blend: BlendMode::Screen,
                 masks: &[],
+                bg_mask: None,
             },
         ],
         output,
@@ -1335,6 +1341,7 @@ fn the_first_layer_can_be_blended_over_the_clear() {
             filters: &[],
             blend: BlendMode::Screen,
             masks: &[],
+            bg_mask: None,
         }],
         output,
     );
@@ -1350,6 +1357,7 @@ fn adjustment(transform: Transform, opacity: f32, filters: &[vv_core::FilterValu
         filters,
         blend: BlendMode::Normal,
         masks: &[],
+        bg_mask: None,
     }
 }
 

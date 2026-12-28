@@ -73,6 +73,19 @@ pub trait FrameProvider {
     ) -> Option<vv_render::PooledTexture> {
         None
     }
+
+    /// 8-bit alpha matte for `FilterKind::BackgroundRemoval` on a decoded video
+    /// frame. Preview returns cached masks without blocking and schedules
+    /// background inference on a miss; export computes synchronously.
+    fn bg_remove_mask(
+        &mut self,
+        _source_id: u64,
+        _source_frame: FrameIdx,
+        _frame: &FrameYuv420,
+        _params: &vv_core::BackgroundRemovalValue,
+    ) -> Result<Option<Arc<vv_bgremove::AlphaMask>>, ExportError> {
+        Ok(None)
+    }
 }
 
 /// The nested timeline of `clip`, if it is a compound clip.
@@ -124,6 +137,32 @@ pub fn as_render_yuv_frame(frame: &FrameYuv420) -> vv_render::YuvFrame<'_> {
     }
 }
 
+/// Converts a decoded `FrameYuv420` into `vv_bgremove::SourcePixels` without
+/// intermediate RGBA expansion.
+pub fn frame_yuv_to_source_pixels(frame: &FrameYuv420) -> vv_bgremove::SourcePixels {
+    let y_stride = frame.width as usize;
+    match &frame.chroma {
+        vv_media::Chroma::Planar { u, v } => vv_bgremove::SourcePixels::Yuv420 {
+            width: frame.width,
+            height: frame.height,
+            y: frame.y.clone(),
+            y_stride,
+            u: u.clone(),
+            u_stride: frame.chroma_width as usize,
+            v: v.clone(),
+            v_stride: frame.chroma_width as usize,
+        },
+        vv_media::Chroma::Interleaved(uv) => vv_bgremove::SourcePixels::Nv12 {
+            width: frame.width,
+            height: frame.height,
+            y: frame.y.clone(),
+            y_stride,
+            uv: uv.clone(),
+            uv_stride: (frame.chroma_width * 2) as usize,
+        },
+    }
+}
+
 /// A compositing layer that owns what `vv_render::Layer` borrows.
 pub struct OwnedLayer {
     pub content: OwnedContent,
@@ -134,6 +173,8 @@ pub struct OwnedLayer {
     pub blend: vv_core::BlendMode,
     /// Only the active masks of `EffectStack::masks` (`ClipMask::is_active`).
     pub masks: Vec<vv_core::MaskValue>,
+    /// Optional 8-bit alpha matte computed by BEN3 for `FilterKind::BackgroundRemoval`.
+    pub bg_mask: Option<Arc<vv_bgremove::AlphaMask>>,
 }
 
 pub enum OwnedContent {
@@ -179,6 +220,11 @@ impl OwnedLayer {
             filters: &self.filters,
             blend: self.blend,
             masks: &self.masks,
+            bg_mask: self.bg_mask.as_deref().map(|m| vv_render::BgMask {
+                width: m.width,
+                height: m.height,
+                data: &m.data,
+            }),
         }
     }
 
@@ -200,7 +246,13 @@ impl OwnedLayer {
             (OwnedContent::Adjustment, OwnedContent::Adjustment) => true,
             _ => false,
         };
+        let same_bg_mask = match (&self.bg_mask, &other.bg_mask) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
         same_content
+            && same_bg_mask
             && self.transform == other.transform
             && self.opacity == other.opacity
             && self.filters == other.filters
@@ -335,6 +387,17 @@ impl FrameProvider for GpuCompounds<'_> {
             vv_render::OutputFrame::exact(width, height).reduced(self.preview_divisor),
         ))
     }
+
+    fn bg_remove_mask(
+        &mut self,
+        source_id: u64,
+        source_frame: FrameIdx,
+        frame: &FrameYuv420,
+        params: &vv_core::BackgroundRemovalValue,
+    ) -> Result<Option<Arc<vv_bgremove::AlphaMask>>, ExportError> {
+        self.inner
+            .bg_remove_mask(source_id, source_frame, frame, params)
+    }
 }
 
 /// The layers of `nested` at `local_frame`, or `None` if a clip covering that
@@ -402,6 +465,7 @@ pub fn stack_layers(
                     filters: Vec::new(),
                     blend: vv_core::BlendMode::Normal,
                     masks: Vec::new(),
+                    bg_mask: None,
                 }]),
                 None => stack.push(adjusted),
             }
@@ -432,6 +496,7 @@ pub fn stack_layers(
             filters: Vec::new(),
             blend,
             masks: Vec::new(),
+            bg_mask: None,
         }]);
     }
     stack.into_iter().flatten().collect()
@@ -457,15 +522,17 @@ pub fn clip_layer(
     transform.position[1] += push[1];
     let opacity = clip.fade_multiplier_at(frame) * clip.transition_opacity_at(frame);
     let content = clip_content(project, clip, frame, provider)?;
-    Ok(build_layer(
+    build_layer(
         project,
         clip,
+        frame,
         source_frame,
         transform,
         opacity,
         content,
         timeline_size,
-    ))
+        provider,
+    )
 }
 
 /// What a clip shows at `timeline_frame`: nothing if it is not a Media clip,
@@ -505,12 +572,14 @@ enum ClipContent {
 fn build_layer(
     project: &Project,
     clip: &Clip,
+    timeline_frame: FrameIdx,
     source_frame: FrameIdx,
     transform: Transform,
     opacity: f32,
     content: ClipContent,
     timeline_size: (u32, u32),
-) -> Option<OwnedLayer> {
+    provider: &mut dyn FrameProvider,
+) -> Result<Option<OwnedLayer>, ExportError> {
     let filters: Vec<vv_core::FilterValue> = clip
         .effects
         .filters
@@ -536,12 +605,17 @@ fn build_layer(
                 .as_ref()
                 .map_or(Rgba::BLACK, |k| k.value_at(source_frame)),
         ),
-        ClipSource::Text => OwnedContent::Text(clip.effects.title.as_ref()?.at(source_frame)),
+        ClipSource::Text => {
+            let Some(title) = clip.effects.title.as_ref() else {
+                return Ok(None);
+            };
+            OwnedContent::Text(title.at(source_frame))
+        }
         ClipSource::Adjustment => OwnedContent::Adjustment,
         ClipSource::Media(_) => {
             let source_size = clip_source_size(project, clip, timeline_size);
             match content {
-                ClipContent::None => return None,
+                ClipContent::None => return Ok(None),
                 ClipContent::Yuv(frame) => OwnedContent::Video { frame, source_size },
                 ClipContent::Texture(texture) => OwnedContent::Texture {
                     texture,
@@ -550,14 +624,31 @@ fn build_layer(
             }
         }
     };
-    Some(OwnedLayer {
+    let bg_mask = if let OwnedContent::Video { ref frame, .. } = content
+        && let Some(bg_params) = filters
+            .iter()
+            .find(|f| f.kind == vv_core::FilterKind::BackgroundRemoval)
+            .and_then(|f| f.bg_remove)
+    {
+        let (source_id, picture_frame) = match clip.source {
+            ClipSource::Media(media_id) => {
+                (vv_core::stable_hash(media_id), clip.picture_frame_at(timeline_frame))
+            }
+            _ => (vv_core::stable_hash(clip.id), source_frame),
+        };
+        provider.bg_remove_mask(source_id, picture_frame, frame, &bg_params)?
+    } else {
+        None
+    };
+    Ok(Some(OwnedLayer {
         content,
         transform,
         opacity,
         filters,
         blend,
         masks,
-    })
+        bg_mask,
+    }))
 }
 
 /// The timeline frame to take the content from: `timeline_frame`, or that of
@@ -596,21 +687,19 @@ fn crossing_side_layer(
     transform.position[0] += extra_offset[0];
     transform.position[1] += extra_offset[1];
     let opacity = clip.fade_multiplier_at(frame) * extra_opacity;
-    let content = clip_content(
+    let held = held_timeline_frame(project, clip, frame);
+    let content = clip_content(project, clip, held, provider)?;
+    build_layer(
         project,
         clip,
-        held_timeline_frame(project, clip, frame),
-        provider,
-    )?;
-    Ok(build_layer(
-        project,
-        clip,
+        held,
         source_frame,
         transform,
         opacity,
         content,
         timeline_size,
-    ))
+        provider,
+    )
 }
 
 /// The layers of an active crossing transition at `frame`: tail of `left`,
@@ -722,6 +811,7 @@ fn smooth_cut_layers(
             filters: Vec::new(),
             blend: from.blend,
             masks: Vec::new(),
+            bg_mask: None,
         }]);
     }
     to.opacity *= progress;
@@ -759,6 +849,7 @@ fn shadertoy_transition_layers(
             filters: Vec::new(),
             blend: from.blend,
             masks: Vec::new(),
+            bg_mask: None,
         }]);
     }
     to.opacity *= progress;

@@ -1,0 +1,165 @@
+_version: 2
+
+filter.bg_remove:
+  en: "Background Removal (BEN3)"
+  it: "Rimozione Sfondo (BEN3)"
+
+settings.section_ai_models:
+  en: "AI Models"
+  it: "Modelli AI"
+
+bg_remove.title:
+  en: "BEN3 Background Removal"
+  it: "Rimozione Sfondo BEN3"
+
+bg_remove.models_dir:
+  en: "Models directory"
+  it: "Directory modelli"
+
+bg_remove.choose_dir:
+  en: "Browse…"
+  it: "Scegli…"
+
+bg_remove.reset_dir:
+  en: "Default"
+  it: "Predefinita"
+
+bg_remove.variant:
+  en: "Model precision"
+  it: "Precisione modello"
+
+bg_remove.variant_fp16:
+  en: "BEN3 FP16 (~217 MB, lowest RAM — Recommended)"
+  it: "BEN3 FP16 (~217 MB, minima RAM — Consigliato)"
+
+bg_remove.variant_fp32:
+  en: "BEN3 FP32 Official (~432 MB, multi-hypothesis)"
+  it: "BEN3 FP32 Ufficiale (~432 MB, multi-ipotesi)"
+
+bg_remove.download:
+  en: "Download BEN3"
+  it: "Scarica BEN3"
+
+bg_remove.cancel_download:
+  en: "Cancel"
+  it: "Annulla"
+
+bg_remove.delete_model:
+  en: "Delete local file"
+  it: "Elimina file locale"
+
+bg_remove.installed:
+  en: "Installed locally (%{mb} MB)"
+  it: "Installato in locale (%{mb} MB)"
+
+bg_remove.not_installed:
+  en: "Model not downloaded yet"
+  it: "Modello non ancora scaricato"
+
+bg_remove.downloading:
+  en: "Downloading… %{done} / %{total} MB"
+  it: "Download… %{done} / %{total} MB"
+
+bg_remove.computing:
+  en: "Computing mask…"
+  it: "Calcolo maschera…"
+
+bg_remove.memory_heading:
+  en: "Memory optimization"
+  it: "Ottimizzazione memoria"
+
+bg_remove.preview_res:
+  en: "Preview mask resolution"
+  it: "Risoluzione maschera anteprima"
+
+bg_remove.preview_res_low:
+  en: "512 px (Low RAM — 256 KB/frame)"
+  it: "512 px (RAM ridotta — 256 KB/frame)"
+
+bg_remove.preview_res_full:
+  en: "1024 px (Full — 1 MB/frame)"
+  it: "1024 px (Piena — 1 MB/frame)"
+
+bg_remove.cache_budget:
+  en: "Mask cache limit (MB)"
+  it: "Limite cache maschere (MB)"
+
+bg_remove.idle_unload:
+  en: "Auto-unload from RAM"
+  it: "Scarico automatico dalla RAM"
+
+bg_remove.idle_immediate:
+  en: "Immediately after frame"
+  it: "Subito dopo il frame"
+
+bg_remove.idle_secs:
+  en: "After %{secs} s idle"
+  it: "Dopo %{secs} s inattivo"
+
+bg_remove.status_loaded:
+  en: "Session in RAM"
+  it: "Sessione in RAM"
+
+bg_remove.status_unloaded:
+  en: "Unloaded (0 MB RAM)"
+  it: "Scaricato (0 MB RAM)"
+
+bg_remove.cache_usage:
+  en: "Mask cache: %{used} / %{budget} MB (%{count} frames)"
+  it: "Cache maschere: %{used} / %{budget} MB (%{count} frame)"
+
+bg_remove.unload_now:
+  en: "Unload RAM"
+  it: "Libera RAM"
+
+bg_remove.clear_cache:
+  en: "Clear cache"
+  it: "Svuota cache"
+
+bg_remove.open_settings:
+  en: "Model settings…"
+  it: "Impostazioni modello…"
+
+bg_remove.threshold:
+  en: "Threshold"
+  it: "Soglia"
+
+bg_remove.softness:
+  en: "Softness"
+  it: "Morbidezza"
+
+bg_remove.choke:
+  en: "Edge choke"
+  it: "Contrazione bordi"
+
+bg_remove.feather:
+  en: "Edge feather"
+  it: "Sfumatura bordi"
+
+bg_remove.invert:
+  en: "Invert mask (keep background)"
+  it: "Inverti maschera (mantieni sfondo)"
+
+bg_remove.bg_mode:
+  en: "Background"
+  it: "Sfondo"
+
+bg_remove.mode_transparent:
+  en: "Transparent"
+  it: "Trasparente"
+
+bg_remove.mode_solid:
+  en: "Solid color"
+  it: "Colore solido"
+
+bg_remove.bg_color:
+  en: "Replacement color"
+  it: "Colore sostitutivo"
+
+bg_remove.hypothesis:
+  en: "Mask hypothesis (FP32)"
+  it: "Ipotesi maschera (FP32)"
+
+bg_remove.hypothesis_auto:
+  en: "Auto (best score)"
+  it: "Automatica (punteggio migliore)"
