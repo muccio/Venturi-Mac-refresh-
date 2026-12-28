@@ -2784,33 +2784,58 @@ impl VenturiApp {
                                                                 });
                                                         });
 
-                                                        if bg.bg_mode == vv_core::BgReplaceMode::SolidColor {
-                                                            ui.horizontal(|ui| {
-                                                                ui.label(t!("bg_remove.bg_color"));
-                                                                let mut rgba = [
-                                                                    (bg.bg_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-                                                                    (bg.bg_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-                                                                    (bg.bg_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-                                                                    (bg.bg_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-                                                                ];
-                                                                let mut color32 = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
-                                                                if egui::color_picker::color_edit_button_srgba(
-                                                                    ui,
-                                                                    &mut color32,
-                                                                    egui::color_picker::Alpha::Opaque,
-                                                                )
-                                                                .changed()
-                                                                {
-                                                                    rgba = color32.to_srgba_unmultiplied();
-                                                                    new_bg_color = Some(vv_core::Rgba {
-                                                                        r: rgba[0] as f32 / 255.0,
-                                                                        g: rgba[1] as f32 / 255.0,
-                                                                        b: rgba[2] as f32 / 255.0,
-                                                                        a: rgba[3] as f32 / 255.0,
-                                                                    });
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(t!("bg_remove.bg_color"));
+                                                            let mut rgba = [
+                                                                (bg.bg_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                (bg.bg_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                (bg.bg_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                (bg.bg_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                            ];
+                                                            let mut color32 = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                                                            if egui::color_picker::color_edit_button_srgba(
+                                                                ui,
+                                                                &mut color32,
+                                                                egui::color_picker::Alpha::Opaque,
+                                                            )
+                                                            .changed()
+                                                            {
+                                                                rgba = color32.to_srgba_unmultiplied();
+                                                                new_bg_color = Some(vv_core::Rgba {
+                                                                    r: rgba[0] as f32 / 255.0,
+                                                                    g: rgba[1] as f32 / 255.0,
+                                                                    b: rgba[2] as f32 / 255.0,
+                                                                    a: rgba[3] as f32 / 255.0,
+                                                                });
+                                                                if bg.bg_mode != vv_core::BgReplaceMode::SolidColor {
+                                                                    new_bg_mode = Some(vv_core::BgReplaceMode::SolidColor);
                                                                 }
-                                                            });
-                                                        }
+                                                            }
+                                                            // Quick chroma/matte color swatches.
+                                                            let swatches: [(&str, [u8; 3]); 4] = [
+                                                                ("Green", [0, 255, 0]),
+                                                                ("Blue", [0, 71, 187]),
+                                                                ("Black", [0, 0, 0]),
+                                                                ("White", [255, 255, 255]),
+                                                            ];
+                                                            for (name, [r, g, b]) in swatches {
+                                                                let swatch = egui::Color32::from_rgb(r, g, b);
+                                                                let btn = egui::Button::new("  ")
+                                                                    .fill(swatch)
+                                                                    .min_size(egui::vec2(16.0, 16.0));
+                                                                if ui.add(btn).on_hover_text(name).clicked() {
+                                                                    new_bg_color = Some(vv_core::Rgba {
+                                                                        r: r as f32 / 255.0,
+                                                                        g: g as f32 / 255.0,
+                                                                        b: b as f32 / 255.0,
+                                                                        a: 1.0,
+                                                                    });
+                                                                    if bg.bg_mode != vv_core::BgReplaceMode::SolidColor {
+                                                                        new_bg_mode = Some(vv_core::BgReplaceMode::SolidColor);
+                                                                    }
+                                                                }
+                                                            }
+                                                        });
 
                                                         if bg_cfg.variant.supports_hypotheses() {
                                                             ui.horizontal(|ui| {

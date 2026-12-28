@@ -18,7 +18,8 @@ fn background_removal_filter_defaults_and_evaluates() {
     assert!((bg.choke - 0.0).abs() < 1e-6);
     assert!((bg.feather - 1.0).abs() < 1e-6);
     assert!(!bg.invert);
-    assert_eq!(bg.bg_mode, BgReplaceMode::Transparent);
+    assert_eq!(bg.bg_mode, BgReplaceMode::SolidColor);
+    assert!((bg.bg_color.g - 1.0).abs() < 1e-6);
     assert_eq!(bg.hypothesis, None);
     assert_eq!(bg.source_frame, 42);
 }

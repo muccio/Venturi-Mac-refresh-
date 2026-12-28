@@ -1481,9 +1481,9 @@ pub struct P5Value {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BgReplaceMode {
     /// Cut out to transparent alpha so lower timeline tracks show through.
-    #[default]
     Transparent,
-    /// Fill the removed background with `BackgroundRemovalParams::bg_color`.
+    /// Fill the removed background with `BackgroundRemovalParams::bg_color` (default green).
+    #[default]
     SolidColor,
 }
 
@@ -1531,7 +1531,7 @@ impl Default for BackgroundRemovalParams {
             choke: Keyframed::constant(0.0),
             feather: Keyframed::constant(1.0),
             invert: false,
-            bg_mode: BgReplaceMode::Transparent,
+            bg_mode: BgReplaceMode::SolidColor,
             bg_color: default_bg_replace_color(),
             hypothesis: None,
         }

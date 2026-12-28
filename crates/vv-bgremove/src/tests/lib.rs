@@ -239,3 +239,15 @@ fn disk_mask_cache_roundtrips_and_downsamples_compactly() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn shared_ort_env_can_be_reused_across_multiple_calls_and_threads() {
+    let e1 = crate::engine::shared_ort_env().expect("first init");
+    let e2 = crate::engine::shared_ort_env().expect("second reuse");
+    assert!(std::ptr::eq(e1, e2));
+
+    let t = std::thread::spawn(|| {
+        crate::engine::shared_ort_env().expect("cross-thread reuse");
+    });
+    t.join().unwrap();
+}

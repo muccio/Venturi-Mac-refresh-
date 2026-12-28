@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use ort::environment::Environment;
@@ -35,7 +36,6 @@ impl Default for Ben3Config {
 }
 
 struct LoadedSession {
-    _env: Environment,
     session: Session,
     variant: Ben3Variant,
     model_path: PathBuf,
@@ -198,11 +198,10 @@ impl Ben3Engine {
             ));
         }
 
-        let (env, session) = build_low_memory_session(&model_path)?;
+        let session = build_low_memory_session(&model_path)?;
         let size = BEN3_INPUT_SIZE as usize;
         let input_buf = vec![0.0f32; 3 * size * size];
         self.loaded = Some(LoadedSession {
-            _env: env,
             session,
             variant,
             model_path,
@@ -213,18 +212,31 @@ impl Ben3Engine {
     }
 }
 
-fn build_low_memory_session(model_path: &Path) -> Result<(Environment, Session), String> {
+/// ONNX Runtime permits at most one `OrtEnv` per process; initialize it lazily
+/// once and reuse the lightweight handle across preview, batch, and export
+/// sessions while still dropping heavy `Session` graphs on unload.
+pub(crate) fn shared_ort_env() -> Result<&'static Environment, String> {
+    static ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+    ORT_ENV
+        .get_or_init(|| {
+            ort::init()
+                .with_name("venturi-ben3")
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| format!("Failed to initialize ONNX Runtime environment: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn build_low_memory_session(model_path: &Path) -> Result<Session, String> {
     let threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(2, 4))
         .unwrap_or(2);
 
-    let env = ort::init()
-        .with_name("venturi-ben3")
-        .with_telemetry(false)
-        .build()
-        .map_err(|e| format!("Failed to initialize ONNX Runtime environment: {e}"))?;
+    let env = shared_ort_env()?;
 
-    let mut builder = Session::builder(&env)
+    let mut builder = Session::builder(env)
         .map_err(|e| format!("Failed to create ONNX session builder: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| format!("Failed to set optimization level: {e}"))?
@@ -263,8 +275,7 @@ fn build_low_memory_session(model_path: &Path) -> Result<(Environment, Session),
         }
     }
 
-    let session = builder
+    builder
         .commit_from_file(model_path)
-        .map_err(|e| format!("Failed to load BEN3 ONNX model {}: {e}", model_path.display()))?;
-    Ok((env, session))
+        .map_err(|e| format!("Failed to load BEN3 ONNX model {}: {e}", model_path.display()))
 }
