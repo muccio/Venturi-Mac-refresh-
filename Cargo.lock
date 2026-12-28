@@ -5092,6 +5092,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "vv-audio",
  "vv-core",
  "vv-media",
  "vv-plugin",
