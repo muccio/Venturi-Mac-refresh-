@@ -318,6 +318,20 @@ impl FrameProvider for StreamingFrameProvider {
         {
             return Ok(Some(Arc::clone(mask)));
         }
+        // Reuse baked full-resolution mask from disk cache when available
+        // (zero ONNX inference and 0 MB model RAM during export).
+        if let Some(disk_mask) = vv_bgremove::load_disk_mask(
+            cfg.custom_models_dir.as_deref(),
+            source_id,
+            source_frame,
+            cfg.variant,
+            params.hypothesis,
+            vv_bgremove::BEN3_INPUT_SIZE,
+        ) {
+            let arc = Arc::new(disk_mask);
+            self.last_bg_mask = Some((key, Arc::clone(&arc)));
+            return Ok(Some(arc));
+        }
         let pixels = crate::frame_provider::frame_yuv_to_source_pixels(frame);
         let mask = self
             .bg_engine
@@ -329,6 +343,14 @@ impl FrameProvider for StreamingFrameProvider {
                 vv_bgremove::BEN3_INPUT_SIZE,
             )
             .map_err(ExportError::Failed)?;
+        let _ = vv_bgremove::save_disk_mask(
+            cfg.custom_models_dir.as_deref(),
+            source_id,
+            source_frame,
+            cfg.variant,
+            params.hypothesis,
+            &mask,
+        );
         let arc = Arc::new(mask);
         self.last_bg_mask = Some((key, Arc::clone(&arc)));
         Ok(Some(arc))

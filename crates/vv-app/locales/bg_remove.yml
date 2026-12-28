@@ -163,3 +163,23 @@ bg_remove.hypothesis:
 bg_remove.hypothesis_auto:
   en: "Auto (best score)"
   it: "Automatica (punteggio migliore)"
+
+bg_remove.process_all_frames:
+  en: "Process all frames"
+  it: "Elabora tutti i frame"
+
+bg_remove.processing_frames:
+  en: "Processing: %{done} / %{total} frames (%{pct}%)"
+  it: "Elaborazione: %{done} / %{total} frame (%{pct}%)"
+
+bg_remove.frames_ready:
+  en: "All %{total} frames ready"
+  it: "Tutti i %{total} frame elaborati"
+
+bg_remove.frames_cached:
+  en: "%{done} / %{total} frames cached"
+  it: "%{done} / %{total} frame in cache"
+
+bg_remove.cancel_batch:
+  en: "Cancel"
+  it: "Annulla"

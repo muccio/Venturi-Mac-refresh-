@@ -137,6 +137,27 @@ pub fn as_render_yuv_frame(frame: &FrameYuv420) -> vv_render::YuvFrame<'_> {
     }
 }
 
+/// Stable identifier for a clip's underlying visual source, shared across
+/// preview, full-clip batch processing, and video export so baked masks on
+/// disk are reused consistently across sessions.
+pub fn bg_remove_source_id(project: &Project, clip: &Clip) -> u64 {
+    match clip.source {
+        ClipSource::Media(media_id) => {
+            if let Some(item) = project.media_pool.get(media_id) {
+                vv_core::stable_hash((
+                    &item.path,
+                    item.meta.duration_frames,
+                    item.meta.width,
+                    item.meta.height,
+                ))
+            } else {
+                vv_core::stable_hash(media_id)
+            }
+        }
+        _ => vv_core::stable_hash(clip.id),
+    }
+}
+
 /// Converts a decoded `FrameYuv420` into `vv_bgremove::SourcePixels` without
 /// intermediate RGBA expansion.
 pub fn frame_yuv_to_source_pixels(frame: &FrameYuv420) -> vv_bgremove::SourcePixels {
@@ -630,11 +651,10 @@ fn build_layer(
             .find(|f| f.kind == vv_core::FilterKind::BackgroundRemoval)
             .and_then(|f| f.bg_remove)
     {
-        let (source_id, picture_frame) = match clip.source {
-            ClipSource::Media(media_id) => {
-                (vv_core::stable_hash(media_id), clip.picture_frame_at(timeline_frame))
-            }
-            _ => (vv_core::stable_hash(clip.id), source_frame),
+        let source_id = bg_remove_source_id(project, clip);
+        let picture_frame = match clip.source {
+            ClipSource::Media(_) => clip.picture_frame_at(timeline_frame),
+            _ => source_frame,
         };
         provider.bg_remove_mask(source_id, picture_frame, frame, &bg_params)?
     } else {

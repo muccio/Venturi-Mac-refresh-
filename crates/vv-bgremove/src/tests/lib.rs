@@ -185,3 +185,57 @@ fn http_agent_has_working_tls_provider_for_https() {
         );
     }
 }
+
+#[test]
+fn disk_mask_cache_roundtrips_and_downsamples_compactly() {
+    let dir = std::env::temp_dir().join(format!("vv-bgremove-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut data = vec![0u8; 128 * 128];
+    for y in 0..128 {
+        for x in 0..64 {
+            data[y * 128 + x] = 255;
+        }
+    }
+    let mask = AlphaMask {
+        width: 128,
+        height: 128,
+        data,
+    };
+
+    assert!(!crate::has_disk_mask(
+        Some(&dir),
+        42,
+        7,
+        Ben3Variant::Fp16,
+        None
+    ));
+    crate::save_disk_mask(Some(&dir), 42, 7, Ben3Variant::Fp16, None, &mask).unwrap();
+    assert!(crate::has_disk_mask(
+        Some(&dir),
+        42,
+        7,
+        Ben3Variant::Fp16,
+        None
+    ));
+
+    // Full resolution load matches byte-for-byte.
+    let full = crate::load_disk_mask(Some(&dir), 42, 7, Ben3Variant::Fp16, None, 128).unwrap();
+    assert_eq!(full, mask);
+
+    // Preview downsample load returns 64x64 with foreground left / background right.
+    let half = crate::load_disk_mask(Some(&dir), 42, 7, Ben3Variant::Fp16, None, 64).unwrap();
+    assert_eq!((half.width, half.height), (64, 64));
+    assert_eq!(half.data[0], 255);
+    assert_eq!(half.data[63], 0);
+
+    crate::clear_disk_cache(Some(&dir)).unwrap();
+    assert!(!crate::has_disk_mask(
+        Some(&dir),
+        42,
+        7,
+        Ben3Variant::Fp16,
+        None
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -3,6 +3,7 @@
 
 pub mod analysis;
 pub mod audio_render;
+pub mod bg_batch;
 pub mod export;
 pub mod forced_relink;
 pub mod frame_provider;

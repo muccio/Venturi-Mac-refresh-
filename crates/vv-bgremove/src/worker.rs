@@ -4,7 +4,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::cache::{DEFAULT_MASK_CACHE_BYTES, LruMaskCache, MaskCacheKey, MaskCacheStats};
+use crate::cache::{
+    DEFAULT_MASK_CACHE_BYTES, LruMaskCache, MaskCacheKey, MaskCacheStats, clear_disk_cache,
+    load_disk_mask, save_disk_mask,
+};
 use crate::engine::{Ben3Config, Ben3Engine};
 use crate::model::{BEN3_INPUT_SIZE, Ben3Variant, is_model_installed};
 use crate::preprocess::{AlphaMask, SourcePixels};
@@ -132,6 +135,8 @@ impl Ben3Service {
 
     pub fn clear_cache(&self) {
         self.cache.lock().unwrap().clear();
+        let cfg = self.config();
+        let _ = clear_disk_cache(cfg.custom_models_dir.as_deref());
     }
 
     pub fn status(&self) -> RuntimeStatus {
@@ -166,6 +171,19 @@ impl Ben3Service {
         };
         if let Some(hit) = self.cache.lock().unwrap().get(&key) {
             return Some(hit);
+        }
+        // Check compact compressed disk cache (baked frames): zero ONNX RAM needed!
+        if let Some(disk_mask) = load_disk_mask(
+            cfg.custom_models_dir.as_deref(),
+            source_id,
+            source_frame,
+            cfg.variant,
+            effective_hyp,
+            key.mask_dim,
+        ) {
+            let arc = Arc::new(disk_mask);
+            self.cache.lock().unwrap().insert(key, Arc::clone(&arc));
+            return Some(arc);
         }
         if !is_model_installed(cfg.custom_models_dir.as_deref(), cfg.variant) {
             return None;
@@ -341,6 +359,14 @@ fn run_job(
         job.key.hypothesis,
         job.key.mask_dim,
     )?;
+    let _ = save_disk_mask(
+        custom_dir.as_deref(),
+        job.key.source_id,
+        job.key.source_frame,
+        job.key.variant,
+        job.key.hypothesis,
+        &mask,
+    );
     let arc = Arc::new(mask);
     cache.lock().unwrap().insert(job.key, Arc::clone(&arc));
     Ok(arc)

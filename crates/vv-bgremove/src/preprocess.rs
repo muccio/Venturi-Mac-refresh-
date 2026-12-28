@@ -419,3 +419,43 @@ pub fn quantize_alpha_mask(mask_f32: &[f32], src_size: u32, target_size: u32) ->
         data,
     }
 }
+
+/// Bilinearly resizes an 8-bit square alpha mask down to `target_size` so
+/// full-resolution (1024px) masks loaded from disk can fit cheaply in the
+/// bounded preview RAM cache (e.g. 512px = 256 KiB).
+pub fn resize_u8_mask(mask: &AlphaMask, target_size: u32) -> AlphaMask {
+    let target = target_size.clamp(64, mask.width.max(64));
+    if mask.width == target && mask.height == target {
+        return mask.clone();
+    }
+    let sw = mask.width as usize;
+    let sh = mask.height as usize;
+    let t = target as usize;
+    let mut data = Vec::with_capacity(t * t);
+    let scale_x = sw as f32 / t as f32;
+    let scale_y = sh as f32 / t as f32;
+    for dy in 0..t {
+        let sy = ((dy as f32 + 0.5) * scale_y - 0.5).clamp(0.0, (sh - 1) as f32);
+        let y0 = sy as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let fy = sy - y0 as f32;
+        for dx in 0..t {
+            let sx = ((dx as f32 + 0.5) * scale_x - 0.5).clamp(0.0, (sw - 1) as f32);
+            let x0 = sx as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let fx = sx - x0 as f32;
+            let m00 = mask.data[y0 * sw + x0] as f32;
+            let m10 = mask.data[y0 * sw + x1] as f32;
+            let m01 = mask.data[y1 * sw + x0] as f32;
+            let m11 = mask.data[y1 * sw + x1] as f32;
+            let top = m00 + (m10 - m00) * fx;
+            let bot = m01 + (m11 - m01) * fx;
+            data.push((top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+    AlphaMask {
+        width: target,
+        height: target,
+        data,
+    }
+}

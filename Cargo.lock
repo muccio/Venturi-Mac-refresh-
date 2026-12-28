@@ -5063,6 +5063,7 @@ dependencies = [
 name = "vv-bgremove"
 version = "0.8.3"
 dependencies = [
+ "flate2",
  "ort",
  "serde",
  "ureq",

@@ -2660,6 +2660,81 @@ impl VenturiApp {
                                                                 if let Some(err) = &rt_status.last_error {
                                                                     ui.colored_label(egui::Color32::from_rgb(235, 95, 95), err);
                                                                 }
+
+                                                                // Full-clip batch background removal button & progress bar.
+                                                                let bg_hyp = filter
+                                                                    .bg_remove
+                                                                    .as_ref()
+                                                                    .and_then(|b| b.hypothesis);
+                                                                let batch_prog = self.bg_batch.as_ref().map(|j| j.progress());
+                                                                if let Some(prog) = batch_prog.filter(|p| p.is_running()) {
+                                                                    let pct = (prog.fraction() * 100.0).round() as u32;
+                                                                    ui.horizontal(|ui| {
+                                                                        ui.add(
+                                                                            egui::ProgressBar::new(prog.fraction())
+                                                                                .desired_width(175.0)
+                                                                                .text(t!(
+                                                                                    "bg_remove.processing_frames",
+                                                                                    done = prog.processed,
+                                                                                    total = prog.total,
+                                                                                    pct = pct
+                                                                                )),
+                                                                        );
+                                                                        if ui.small_button(t!("bg_remove.cancel_batch")).clicked() {
+                                                                            self.cancel_bg_batch();
+                                                                        }
+                                                                    });
+                                                                } else {
+                                                                    let primary = targets[0];
+                                                                    let cached_counts = self
+                                                                        .session
+                                                                        .project
+                                                                        .timelines
+                                                                        .get(primary.timeline)
+                                                                        .and_then(|tl| tl.clip(primary.track_index, primary.clip_id))
+                                                                        .filter(|c| matches!(c.source, vv_core::ClipSource::Media(_)))
+                                                                        .map(|clip| {
+                                                                            vv_session::bg_batch::clip_cached_mask_count(
+                                                                                &self.session.project,
+                                                                                clip,
+                                                                                &bg_cfg,
+                                                                                bg_hyp,
+                                                                            )
+                                                                        });
+                                                                    if let Some((cached, total)) = cached_counts {
+                                                                        ui.horizontal(|ui| {
+                                                                            let all_done = total > 0 && cached >= total;
+                                                                            if all_done {
+                                                                                ui.colored_label(
+                                                                                    egui::Color32::from_rgb(100, 210, 130),
+                                                                                    t!("bg_remove.frames_ready", total = total),
+                                                                                );
+                                                                            } else {
+                                                                                if ui.button(t!("bg_remove.process_all_frames")).clicked() {
+                                                                                    let ctx = ui.ctx().clone();
+                                                                                    self.start_bg_batch_for_clip(
+                                                                                        &ctx,
+                                                                                        primary.timeline,
+                                                                                        primary.track_index,
+                                                                                        primary.clip_id,
+                                                                                        bg_hyp,
+                                                                                    );
+                                                                                }
+                                                                                ui.label(
+                                                                                    egui::RichText::new(t!(
+                                                                                        "bg_remove.frames_cached",
+                                                                                        done = cached,
+                                                                                        total = total
+                                                                                    ))
+                                                                                    .weak(),
+                                                                                );
+                                                                            }
+                                                                        });
+                                                                    }
+                                                                }
+                                                                if let Some(err) = &self.bg_batch_error {
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), err);
+                                                                }
                                                             }
                                                         }
 

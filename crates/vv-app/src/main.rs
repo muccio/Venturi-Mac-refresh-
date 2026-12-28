@@ -516,6 +516,10 @@ struct VenturiApp {
     bg_remove: std::sync::Arc<vv_bgremove::Ben3Service>,
     /// Active background weights download, if any.
     bg_downloader: Option<vv_bgremove::ModelDownloader>,
+    /// Active full-clip BEN3 batch job started from the FX panel.
+    bg_batch: Option<vv_session::bg_batch::BgBatchJob>,
+    /// Last error from a full-clip BEN3 batch job.
+    bg_batch_error: Option<String>,
     #[cfg(target_os = "linux")]
     wayland_dnd: Option<wayland_dnd::WaylandDnd>,
     #[cfg(target_os = "macos")]
@@ -636,6 +640,8 @@ impl Default for VenturiApp {
             mcp_forced: false,
             bg_remove: std::sync::Arc::new(vv_bgremove::Ben3Service::with_defaults()),
             bg_downloader: None,
+            bg_batch: None,
+            bg_batch_error: None,
             #[cfg(target_os = "linux")]
             wayland_dnd: None,
             #[cfg(target_os = "macos")]
@@ -2619,6 +2625,77 @@ impl VenturiApp {
         self.open_settings(settings_dialog::Section::AiModels);
     }
 
+    pub(crate) fn start_bg_batch_for_clip(
+        &mut self,
+        ctx: &egui::Context,
+        timeline: vv_core::TimelineId,
+        track_index: usize,
+        clip_id: vv_core::ClipId,
+        hypothesis: Option<u8>,
+    ) {
+        if self
+            .bg_batch
+            .as_ref()
+            .is_some_and(|job| job.progress().is_running())
+        {
+            return;
+        }
+        let Some(clip) = self
+            .session
+            .project
+            .timelines
+            .get(timeline)
+            .and_then(|tl| tl.clip(track_index, clip_id))
+        else {
+            return;
+        };
+        // Unload preview ONNX session before starting batch so only one graph
+        // resides in RAM at a time.
+        self.bg_remove.request_unload();
+        self.bg_batch_error = None;
+        let repaint_ctx = ctx.clone();
+        match vv_session::bg_batch::BgBatchJob::start(
+            &self.session.project,
+            clip,
+            self.settings.ben3_config(),
+            hypothesis,
+            crate::hw_decode::export_choices(),
+            Some(std::sync::Arc::new(move || repaint_ctx.request_repaint())),
+        ) {
+            Ok(job) => self.bg_batch = Some(job),
+            Err(err) => self.bg_batch_error = Some(err),
+        }
+    }
+
+    pub(crate) fn cancel_bg_batch(&mut self) {
+        if let Some(job) = &self.bg_batch {
+            job.cancel();
+        }
+    }
+
+    fn poll_bg_batch(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.bg_batch else {
+            return;
+        };
+        match job.progress().state {
+            vv_session::bg_batch::BgBatchState::Running => {}
+            vv_session::bg_batch::BgBatchState::Completed => {
+                self.bg_batch = None;
+                self.bg_batch_error = None;
+                ctx.request_repaint();
+            }
+            vv_session::bg_batch::BgBatchState::Cancelled => {
+                self.bg_batch = None;
+                ctx.request_repaint();
+            }
+            vv_session::bg_batch::BgBatchState::Failed(err) => {
+                self.bg_batch = None;
+                self.bg_batch_error = Some(err);
+                ctx.request_repaint();
+            }
+        }
+    }
+
     /// A GPU decoder chosen explicitly that cannot open: the setting moves
     /// to CPU, Settings says why.
     fn follow_hw_decode_fallback(&mut self) {
@@ -4261,6 +4338,7 @@ impl eframe::App for VenturiApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_ben3_download(ui.ctx());
+        self.poll_bg_batch(ui.ctx());
         // With MCP on, the session lives in a slot shared with the agent's
         // host thread between frames (see `mcp_host`).
         self.mcp_checkout();
