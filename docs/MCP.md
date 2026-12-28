@@ -1,5 +1,7 @@
 # Driving Venturi from an AI agent (MCP)
 
+> 🇮🇹 **Guida completa in italiano (installazione, tutti i 65 tool ed esempi pratici):** [docs/MCP_GUIDE_IT.md](MCP_GUIDE_IT.md)
+
 Venturi speaks the [Model Context Protocol](https://modelcontextprotocol.io):
 an agent such as Claude Code can import media, build and cut timelines, add
 titles, look at frames, measure audio and export, through the same editing
