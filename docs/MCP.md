@@ -119,8 +119,19 @@ While attached, the agent shares the window with you:
 | `import_media(paths)` | Answers once every file is probed, with ids and metadata; files already in the pool are reported with their existing ids |
 | `import_otio(path, reuse_existing_media?)` | Timelines from an OpenTimelineIO file (e.g. from DaVinci Resolve) |
 | `create_timeline(name, from_media?, fps?, resolution?)` | Tracks V1 and A1. Format taken from `from_media`, or given; default 25 fps, 1920×1080 |
+| `rename_timeline(timeline_id, name)` | Renames a timeline |
+| `duplicate_timeline(timeline_id, name?)` | Duplicates a timeline with all tracks, clips, and markers |
 | `add_track(timeline_id, kind)` | `video` or `audio`; returns the new track's name |
+| `remove_track(timeline_id, track)` | Removes a track and its clips (cannot remove the last track of its kind) |
+| `move_track(timeline_id, track, direction? \| position?)` | Reorders a video or audio track (`up`/`down`/`top`/`bottom` or 1-based `position`). Controls compositing order for video tracks |
 | `set_track(timeline_id, track, muted?, solo?, locked?)` | |
+| `set_track_mixer(timeline_id, channel, gain_db?, pan?)` | Sets mixer volume and stereo pan on `"A1"`, ... or `"master"` |
+| `add_audio_effect(timeline_id, channel, kind, target_db?)` | Adds `normalize`, `equalizer`, `multiband_compressor`, or `mono` to an audio track or `"master"` |
+| `remove_audio_effect(timeline_id, channel, index)` | Removes an audio effect from an audio track or `"master"` |
+| `remove_media(media_id)` | Removes a media item from the pool and its clips |
+| `create_folder`, `rename_folder`, `delete_folder`, `move_to_folder` | Organize media and nested folders in the media pool |
+| `set_processing_precision(precision)` | `standard` (8-bit) or `high` (16-bit float) |
+| `export_otio(timeline_id, path)` | Exports a timeline to an OpenTimelineIO `.otio` file |
 
 ### Editing
 
@@ -134,11 +145,20 @@ Every call below is one undo step.
 | `delete_ranges(timeline_id, ranges, ripple?, tracks?, media_id?)` | Removes `[start, end)` ranges, cutting clips at the edges. With `ripple`, every unlocked track closes up, so audio and video stay in sync. With `media_id` the ranges are frames of that media: Venturi finds that material wherever it is on the timeline, after any earlier cut, and reports the timeline ranges it removed |
 | `move_clips(timeline_id, moves)` | `moves`: `{clip_id, start, track?}`. Overwrites what is at the destination; linked clips must be listed too |
 | `trim_clip(timeline_id, clip_id, edge, frame)` | `edge` is `start` or `end`; the error names the allowed range |
-| `set_clip_properties(timeline_id, clip_ids, …)` | Static values: `opacity` (0-100), `position` and `scale` (`[x, y]`), `rotation` (degrees), `gain_db`, `disabled`, `fade_in`/`fade_out` (frames), `fill_color` (solid color clips), `matte` (`alpha`, `alpha_inverted`, `luma`, `luma_inverted` or `none`: the clip is hidden and cuts out the layer below it). Values with keyframes keep following them; a warning says so |
-| `set_transition(timeline_id, clip_ids, edge, kind?, duration?, direction?, ease?, curve?)` | Video clips. On the `start` or `end` edge, `push` (default) slides the clip in from, or out to, the edge of the frame over what is below, `cross_dissolve` fades it against what is below; `kind: none` removes it. Defaults: 0.45 s, `right`, `in_out` (`none` for a dissolve), curve 0.5; options not given keep the value already on that edge. Reported by `get_clip` as `transition_in`/`transition_out` |
+| `slip_clip(timeline_id, clip_ids, delta)` | Slides underlying media inside clips without changing their timeline position or duration |
+| `set_clip_speed(timeline_id, clip_ids, speed?, pitch_correction?, fit?, freeze_at?, unfreeze?)` | Changes playback speed (`ripple`, `resize`, or `keep_length`) and/or freezes/unfreezes a frame |
+| `set_clip_properties(timeline_id, clip_ids, …)` | Static values: `opacity` (0-100), `position`, `scale`, `anchor` (`[x, y]`), `rotation` (degrees), `crop` (`[l, r, t, b]`), `flip_h`/`flip_v`, `blend_mode`, `gain_db`, `disabled`, `fade_in`/`fade_out` (frames), `fill_color` (solid color clips), `matte`. Values with keyframes keep following them; a warning says so |
+| `set_clip_filter(timeline_id, clip_ids, kind, …)` | Adds or updates any video filter: `color_correction`, `exposure`, `box_blur`, `gaussian_blur`, `drop_shadow`, `shadertoy`, `p5_canvas`, `background_removal` (BEN3 AI), `chroma_key` (GPU YCbCr chroma key with spill suppression) |
+| `remove_clip_filter(timeline_id, clip_ids, kind?)` | Removes one filter by `kind`, or all filters if omitted |
+| `set_keyframe`, `remove_keyframe` | Add, update, or delete keyframes on transform, opacity, gain, or filter parameters (`Shadertoy`/`P5`/`BackgroundRemoval`/`ChromaKey` params 0..3) |
+| `generate_audio_envelope(timeline_id, clip_id, param, …)` | Analyzes timeline mix or media audio via RMS, customizable FFT bands, or transient peak/beat detection and writes reactive keyframes onto a clip parameter |
+| `set_transition(timeline_id, clip_ids, edge, kind?, shadertoy_preset?, duration?, direction?, ease?, curve?)` | Video clips. On `start` or `end`: `push`, `cross_dissolve`, `smooth_cut`, `shadertoy` (20 built-in GPU presets), or `none` |
+| `set_cross_transition(timeline_id, left_clip_id, kind?, shadertoy_preset?, duration?, direction?, ease?, curve?)` | Straddling cross-transition between two touching video clips on the same track |
 | `add_title(timeline_id, text, at, duration?, track?, size?, color?, position?)` | |
+| `edit_title(timeline_id, clip_id, text?, size?, color?, position?, font_family?, font_weight?, italic?, align?)` | Edits an existing title clip |
 | `add_solid_color(timeline_id, at, duration?, track?, color?)` | |
 | `add_adjustment_clip(timeline_id, at, duration?, track?)` | |
+| `make_compound_clip(timeline_id, clip_ids)` | Wraps clips into a nested compound clip timeline |
 | `link_clips`, `unlink_clips(timeline_id, clip_ids)` | Unlinking dissolves the whole group |
 | `set_clip_color(timeline_id, clip_ids, color)` | The clips' color on the timeline, to tag them (e.g. takes to review): a palette color or `none` for the default. Reported as `clip_color` |
 | `set_clip_masks(timeline_id, clip_id, masks)` | Video clips. Replaces the masks: `rectangle`, `ellipse` or `path` (`points`, at least 3), each with `center`, `size`, `rotation`, `roundness`, `feather`, `expansion`, `opacity` (0-100), `invert` and `mode` (`add`, `subtract`, `intersect`). Pixels of the timeline from the clip's center, Y up. On an adjustment clip they limit where its filters apply. Reported by `get_clip` under `effects.masks` |
@@ -169,6 +189,7 @@ Without `--attach` these return an error asking to attach to the window.
 | `get_state` | The open timeline, the playhead and your selection, so you can tell the agent "cut *this*" |
 | `screenshot_ui` | A PNG of the whole window |
 | `set_active_timeline(timeline_id)` | Shows that timeline in the editor |
+| `set_playhead(frame)` | Moves the playhead to `frame` in the active timeline |
 
 ## Example: removing the pauses from a recording
 
@@ -336,7 +357,4 @@ those frames, not the timeline's.
 - `get_audio_levels` on a timeline decodes the whole audio files involved,
   so it is slow with long media. On a media it decodes only up to the end of
   the range, so measure the media when you can.
-- Not available yet: keyframe editing, speed changes, transitions between
-  two adjacent clips (only one edge against what is below), compound
-  clips, pasting properties, OTIO export, playback control, a ripple
-  (insert) mode for `insert_clip`.
+- Not available yet: pasting properties across clips, playback transport control (play/pause), a ripple (insert) mode for `insert_clip`.

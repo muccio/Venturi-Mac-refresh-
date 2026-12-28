@@ -3,7 +3,7 @@
 
 use vv_core::Id;
 use vv_core::edit::ClipRef;
-use vv_core::{ClipId, MarkerId, MediaId, Project, TimelineId, TrackKind};
+use vv_core::{ClipId, FolderId, MarkerId, MediaId, Project, TimelineId, TrackKind};
 
 use crate::ToolError;
 
@@ -24,6 +24,15 @@ pub(crate) fn media_id(project: &Project, id: &str) -> Result<MediaId, ToolError
         .contains_key(key)
         .then_some(key)
         .ok_or_else(|| ToolError(format!("unknown media id \"{id}\"")))
+}
+
+pub(crate) fn folder_id(project: &Project, id: &str) -> Result<FolderId, ToolError> {
+    let key = FolderId::from_raw(parse_u64(id, "folder")?);
+    project
+        .folders
+        .contains_key(key)
+        .then_some(key)
+        .ok_or_else(|| ToolError(format!("unknown folder id \"{id}\"")))
 }
 
 pub fn timeline_id(project: &Project, id: &str) -> Result<TimelineId, ToolError> {

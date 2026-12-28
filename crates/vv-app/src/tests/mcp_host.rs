@@ -58,6 +58,11 @@ fn opacity(timeline_id: TimelineId, clip: ClipId, value: f32) -> ToolCall {
         fade_out: None,
         fill_color: None,
         matte: None,
+        blend_mode: None,
+        flip_h: None,
+        flip_v: None,
+        crop: None,
+        anchor: None,
     })
 }
 

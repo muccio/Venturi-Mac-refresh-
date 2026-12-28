@@ -19,14 +19,14 @@ use crate::tools::*;
 
 type Result<T> = std::result::Result<T, ToolError>;
 
-fn fail<T>(message: impl Into<String>) -> Result<T> {
+pub(crate) fn fail<T>(message: impl Into<String>) -> Result<T> {
     Err(ToolError(message.into()))
 }
 
 /// `apply` runs as one undo step, named `label` (or after its first
 /// command). It should not fail once it started changing things; if it
 /// does, what it applied is undone.
-fn one_step(
+pub(crate) fn one_step(
     session: &mut Session,
     timeline: TimelineId,
     label: Option<CommandLabel>,
@@ -60,7 +60,11 @@ fn one_step(
     }
 }
 
-fn ensure_unlocked(project: &Project, timeline: TimelineId, track_index: usize) -> Result<()> {
+pub(crate) fn ensure_unlocked(
+    project: &Project,
+    timeline: TimelineId,
+    track_index: usize,
+) -> Result<()> {
     if project.timelines[timeline].tracks[track_index].locked {
         return fail(format!(
             "track {} is locked",
@@ -70,7 +74,7 @@ fn ensure_unlocked(project: &Project, timeline: TimelineId, track_index: usize) 
     Ok(())
 }
 
-fn ensure_kind(
+pub(crate) fn ensure_kind(
     project: &Project,
     timeline: TimelineId,
     track_index: usize,
@@ -89,7 +93,7 @@ fn ensure_kind(
     Ok(())
 }
 
-fn clips_json(project: &Project, timeline: TimelineId, refs: &[ClipRef]) -> Vec<Value> {
+pub(crate) fn clips_json(project: &Project, timeline: TimelineId, refs: &[ClipRef]) -> Vec<Value> {
     refs.iter()
         .filter_map(|&(track, id)| {
             // A clip may have changed track, e.g. after a move.
@@ -104,7 +108,7 @@ fn clips_json(project: &Project, timeline: TimelineId, refs: &[ClipRef]) -> Vec<
         .collect()
 }
 
-fn rgba([r, g, b, a]: [f32; 4]) -> Result<Rgba> {
+pub(crate) fn rgba([r, g, b, a]: [f32; 4]) -> Result<Rgba> {
     if [r, g, b, a].iter().any(|c| !(0.0..=1.0).contains(c)) {
         return fail("color components go from 0 to 1");
     }
@@ -531,6 +535,20 @@ pub(crate) fn set_clip_properties(
     if let Some(r) = args.rotation {
         params.push((TransformParam::Rotation, r));
     }
+    if let Some([l, r, t, b]) = args.crop {
+        params.extend([
+            (TransformParam::CropLeft, l),
+            (TransformParam::CropRight, r),
+            (TransformParam::CropTop, t),
+            (TransformParam::CropBottom, b),
+        ]);
+    }
+    if let Some([ax, ay]) = args.anchor {
+        params.extend([
+            (TransformParam::AnchorX, ax),
+            (TransformParam::AnchorY, ay),
+        ]);
+    }
     let mut warnings = Vec::new();
     for &(track, id) in &refs {
         let clip = tl.clip(track, id).expect("found above");
@@ -583,6 +601,28 @@ pub(crate) fn set_clip_properties(
                 do_command(
                     s,
                     Box::new(vv_core::set_clip_matte(timeline, track, id, matte.mode())),
+                );
+            }
+            if let Some(blend) = args.blend_mode {
+                do_command(
+                    s,
+                    Box::new(vv_core::set_clip_blend_mode(
+                        timeline,
+                        track,
+                        id,
+                        blend.to_core(),
+                    )),
+                );
+            }
+            if args.flip_h.is_some() || args.flip_v.is_some() {
+                let [cur_h, cur_v] = s.project.timelines[timeline]
+                    .clip(track, id)
+                    .map(|c| c.effects.transform.flip)
+                    .unwrap_or([false, false]);
+                let flip = [args.flip_h.unwrap_or(cur_h), args.flip_v.unwrap_or(cur_v)];
+                do_command(
+                    s,
+                    Box::new(vv_core::set_clip_flip(timeline, track, id, flip)),
                 );
             }
         }
@@ -954,7 +994,17 @@ pub(crate) fn set_transition(session: &mut Session, args: SetTransitionArgs) -> 
         let kind = match args.kind {
             Some(TransitionKindArg::CrossDissolve) => Some(TransitionKind::CrossDissolve),
             Some(TransitionKindArg::Push) => Some(TransitionKind::Push),
-            _ => None,
+            Some(TransitionKindArg::SmoothCut) => Some(TransitionKind::SmoothCut),
+            Some(TransitionKindArg::Shadertoy) => {
+                let preset = args
+                    .shadertoy_preset
+                    .map(ShadertoyTransitionPresetArg::to_core)
+                    .unwrap_or(vv_core::ShadertoyTransitionPreset::LinearCrossfade);
+                Some(TransitionKind::Shadertoy(preset))
+            }
+            _ => args
+                .shadertoy_preset
+                .map(|p| TransitionKind::Shadertoy(p.to_core())),
         };
         if let Some(kind) = kind
             && kind != transition.kind

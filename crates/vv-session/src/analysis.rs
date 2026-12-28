@@ -128,6 +128,76 @@ pub fn timeline_audio_levels(
     ))
 }
 
+/// Downmixes interleaved multi-channel PCM into mono.
+fn downmix_mono(samples: &[f32], channels: usize) -> Vec<f32> {
+    let ch = channels.max(1);
+    if ch == 1 {
+        return samples.to_vec();
+    }
+    let inv = 1.0 / ch as f32;
+    samples
+        .chunks_exact(ch)
+        .map(|frame| frame.iter().sum::<f32>() * inv)
+        .collect()
+}
+
+/// Mono PCM samples of the timeline mix over `range` (timeline frames) at
+/// `PROJECT_SAMPLE_RATE`.
+pub fn timeline_mono_samples(
+    project: &Project,
+    timeline_id: TimelineId,
+    range: std::ops::Range<FrameIdx>,
+) -> Result<(Vec<f32>, u32), ExportError> {
+    let timeline = project
+        .timelines
+        .get(timeline_id)
+        .ok_or(ExportError::TimelineNotFound)?;
+    let mixed = mix_audio_track(project, timeline, range)?;
+    Ok((
+        downmix_mono(&mixed, PROJECT_CHANNELS as usize),
+        PROJECT_SAMPLE_RATE,
+    ))
+}
+
+/// Mono PCM samples of one audio stream of a media file over `range` (media
+/// frames at `fps`) at `PROJECT_SAMPLE_RATE`.
+pub fn media_mono_samples(
+    path: &Path,
+    stream: usize,
+    fps: Rational,
+    range: std::ops::Range<FrameIdx>,
+) -> Result<(Vec<f32>, u32), String> {
+    let fps = fps.as_f64();
+    let end_sample = timeline_frame_to_sample(range.end, fps, PROJECT_SAMPLE_RATE) as usize;
+    let start_sample = timeline_frame_to_sample(range.start, fps, PROJECT_SAMPLE_RATE) as usize;
+    let mut samples = Vec::new();
+    let mut seen = 0usize;
+    let mut channels = 1u16;
+    let formats = vv_media::decode_audio_streams_streaming(
+        path,
+        &[stream],
+        Some(PROJECT_SAMPLE_RATE),
+        |_, chunk_channels, chunk| {
+            channels = chunk_channels.max(1);
+            let frames = chunk.len() / channels as usize;
+            let from = start_sample.saturating_sub(seen).min(frames);
+            let to = end_sample.saturating_sub(seen).min(frames);
+            samples.extend_from_slice(&chunk[from * channels as usize..to * channels as usize]);
+            seen += frames;
+            if seen >= end_sample {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if formats.first().copied().flatten().is_none() {
+        return Err(format!("the media has no audio stream {stream}"));
+    }
+    Ok((downmix_mono(&samples, channels as usize), PROJECT_SAMPLE_RATE))
+}
+
 #[cfg(test)]
 #[path = "tests/analysis.rs"]
 mod tests;

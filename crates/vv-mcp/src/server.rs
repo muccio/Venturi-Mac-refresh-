@@ -136,9 +136,69 @@ impl VenturiServer {
         self.call(ToolCall::AddTrack(args)).await
     }
 
+    #[tool(
+        description = "Removes a video or audio track and its clips (cannot remove the last track of its kind)."
+    )]
+    async fn remove_track(&self, Parameters(args): Parameters<RemoveTrackArgs>) -> ToolReturn {
+        self.call(ToolCall::RemoveTrack(args)).await
+    }
+
+    #[tool(
+        description = "Reorders a video or audio track (controls which video track renders on top, or audio track order) via `direction` (`up`/`down`/`top`/`bottom`) or 1-based `position`."
+    )]
+    async fn move_track(&self, Parameters(args): Parameters<MoveTrackArgs>) -> ToolReturn {
+        self.call(ToolCall::MoveTrack(args)).await
+    }
+
     #[tool(description = "Mutes, solos or locks a track.")]
     async fn set_track(&self, Parameters(args): Parameters<SetTrackArgs>) -> ToolReturn {
         self.call(ToolCall::SetTrack(args)).await
+    }
+
+    #[tool(
+        description = "Sets mixer gain_db and/or stereo pan on an audio track (\"A1\", ...) or \"master\"."
+    )]
+    async fn set_track_mixer(
+        &self,
+        Parameters(args): Parameters<SetTrackMixerArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::SetTrackMixer(args)).await
+    }
+
+    #[tool(
+        description = "Appends a built-in audio effect (`normalize`, `equalizer`, `multiband_compressor`, `mono`) to an audio track or \"master\"."
+    )]
+    async fn add_audio_effect(
+        &self,
+        Parameters(args): Parameters<AddAudioEffectArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::AddAudioEffect(args)).await
+    }
+
+    #[tool(
+        description = "Removes an audio effect at 0-based `index` from an audio track or \"master\"."
+    )]
+    async fn remove_audio_effect(
+        &self,
+        Parameters(args): Parameters<RemoveAudioEffectArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::RemoveAudioEffect(args)).await
+    }
+
+    #[tool(description = "Renames a timeline.")]
+    async fn rename_timeline(
+        &self,
+        Parameters(args): Parameters<RenameTimelineArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::RenameTimeline(args)).await
+    }
+
+    #[tool(description = "Duplicates a timeline with all its tracks, clips, and markers.")]
+    async fn duplicate_timeline(
+        &self,
+        Parameters(args): Parameters<DuplicateTimelineArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::DuplicateTimeline(args)).await
     }
 
     #[tool(
@@ -182,7 +242,24 @@ impl VenturiServer {
     }
 
     #[tool(
-        description = "Sets static values on clips: opacity, position, scale, rotation, gain, fades, enabled state, fill of solid color clips, track matte. Parameters with keyframes keep following them (reported as warnings)."
+        description = "Slides the media content inside clips by `delta` frames without changing their timeline position or duration."
+    )]
+    async fn slip_clip(&self, Parameters(args): Parameters<SlipClipArgs>) -> ToolReturn {
+        self.call(ToolCall::SlipClip(args)).await
+    }
+
+    #[tool(
+        description = "Changes playback speed (with optional pitch correction and ripple/resize/keep_length fit) and/or sets or clears a freeze frame on clips."
+    )]
+    async fn set_clip_speed(
+        &self,
+        Parameters(args): Parameters<SetClipSpeedArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::SetClipSpeed(args)).await
+    }
+
+    #[tool(
+        description = "Sets static values on clips: opacity, position, scale, rotation, anchor, crop, flip_h/flip_v, blend_mode, gain, fades, enabled state, fill of solid color clips, track matte. Parameters with keyframes keep following them (reported as warnings)."
     )]
     async fn set_clip_properties(
         &self,
@@ -191,13 +268,68 @@ impl VenturiServer {
         self.call(ToolCall::SetClipProperties(args)).await
     }
 
+    #[tool(
+        description = "Adds or updates a video filter on video clips: `color_correction`, `exposure`, `box_blur`, `gaussian_blur`, `drop_shadow`, `shadertoy`, `p5_canvas`, `background_removal` (BEN3 AI), or `chroma_key` (GPU YCbCr chroma key with spill suppression)."
+    )]
+    async fn set_clip_filter(
+        &self,
+        Parameters(args): Parameters<SetClipFilterArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::SetClipFilter(args)).await
+    }
+
+    #[tool(
+        description = "Removes a video filter by `kind` (or all filters if `kind` is omitted) from video clips."
+    )]
+    async fn remove_clip_filter(
+        &self,
+        Parameters(args): Parameters<RemoveClipFilterArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::RemoveClipFilter(args)).await
+    }
+
+    #[tool(
+        description = "Adds or updates a keyframe at `timeline_frame` on a clip parameter (transform, opacity, gain, or filter parameters including Shadertoy/P5/BackgroundRemoval/ChromaKey params 0..3)."
+    )]
+    async fn set_keyframe(&self, Parameters(args): Parameters<SetKeyframeArgs>) -> ToolReturn {
+        self.call(ToolCall::SetKeyframe(args)).await
+    }
+
+    #[tool(description = "Removes a keyframe at `timeline_frame` from a clip parameter.")]
+    async fn remove_keyframe(
+        &self,
+        Parameters(args): Parameters<RemoveKeyframeArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::RemoveKeyframe(args)).await
+    }
+
+    #[tool(
+        description = "Analyzes audio (timeline mix or media stream) via RMS, customizable FFT frequency bands, or transient peak/beat detection and writes audio-reactive keyframes onto a clip parameter."
+    )]
+    async fn generate_audio_envelope(
+        &self,
+        Parameters(args): Parameters<GenerateAudioEnvelopeArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::GenerateAudioEnvelope(args)).await
+    }
+
     #[tool(description = "Adds a text title clip on a video track.")]
     async fn add_title(&self, Parameters(args): Parameters<AddTitleArgs>) -> ToolReturn {
         self.call(ToolCall::AddTitle(args)).await
     }
 
+    #[tool(
+        description = "Edits an existing title clip's text, font, size, color, alignment, or position."
+    )]
+    async fn edit_title(&self, Parameters(args): Parameters<EditTitleArgs>) -> ToolReturn {
+        self.call(ToolCall::EditTitle(args)).await
+    }
+
     #[tool(description = "Adds a solid color clip on a video track.")]
-    async fn add_solid_color(&self, Parameters(args): Parameters<AddSolidColorArgs>) -> ToolReturn {
+    async fn add_solid_color(
+        &self,
+        Parameters(args): Parameters<AddSolidColorArgs>,
+    ) -> ToolReturn {
         self.call(ToolCall::AddSolidColor(args)).await
     }
 
@@ -209,6 +341,13 @@ impl VenturiServer {
         Parameters(args): Parameters<AddAdjustmentClipArgs>,
     ) -> ToolReturn {
         self.call(ToolCall::AddAdjustmentClip(args)).await
+    }
+
+    #[tool(
+        description = "Groups clips into a nested compound clip (creates a sub-timeline and replaces the clips with it)."
+    )]
+    async fn make_compound_clip(&self, Parameters(args): Parameters<ClipsArgs>) -> ToolReturn {
+        self.call(ToolCall::MakeCompoundClip(args)).await
     }
 
     #[tool(
@@ -252,10 +391,60 @@ impl VenturiServer {
     }
 
     #[tool(
-        description = "Sets or removes (`kind: none`) the transition on one edge of video clips: `push` slides the clip in from, or out to, the edge of the frame over what is below; `cross_dissolve` fades it in or out against what is below. Options not given keep the value already on that edge, else the defaults. `get_clip` reports it as `transition_in`/`transition_out`."
+        description = "Sets or removes (`kind: none`) the transition on one edge of video clips: `push`, `cross_dissolve`, `smooth_cut` (optical flow), or `shadertoy` (20 GPU shader presets via `shadertoy_preset`). Options not given keep the value already on that edge, else defaults. `get_clip` reports it as `transition_in`/`transition_out`."
     )]
     async fn set_transition(&self, Parameters(args): Parameters<SetTransitionArgs>) -> ToolReturn {
         self.call(ToolCall::SetTransition(args)).await
+    }
+
+    #[tool(
+        description = "Sets or removes (`kind: none`) a straddling cross-transition between two immediately touching video clips on the same track (identified by `left_clip_id`): supports `push`, `cross_dissolve`, `smooth_cut`, and all 20 `shadertoy` presets."
+    )]
+    async fn set_cross_transition(
+        &self,
+        Parameters(args): Parameters<SetCrossTransitionArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::SetCrossTransition(args)).await
+    }
+
+    #[tool(description = "Removes a media item from the media pool (and any clips using it).")]
+    async fn remove_media(&self, Parameters(args): Parameters<RemoveMediaArgs>) -> ToolReturn {
+        self.call(ToolCall::RemoveMedia(args)).await
+    }
+
+    #[tool(description = "Creates a folder in the media pool (optionally inside a parent folder).")]
+    async fn create_folder(&self, Parameters(args): Parameters<CreateFolderArgs>) -> ToolReturn {
+        self.call(ToolCall::CreateFolder(args)).await
+    }
+
+    #[tool(description = "Renames a media pool folder.")]
+    async fn rename_folder(&self, Parameters(args): Parameters<RenameFolderArgs>) -> ToolReturn {
+        self.call(ToolCall::RenameFolder(args)).await
+    }
+
+    #[tool(description = "Deletes a media pool folder (moving its contents to its parent).")]
+    async fn delete_folder(&self, Parameters(args): Parameters<FolderIdArgs>) -> ToolReturn {
+        self.call(ToolCall::DeleteFolder(args)).await
+    }
+
+    #[tool(description = "Moves media items and/or folders into a folder (or pool root if `folder_id` is omitted).")]
+    async fn move_to_folder(&self, Parameters(args): Parameters<MoveToFolderArgs>) -> ToolReturn {
+        self.call(ToolCall::MoveToFolder(args)).await
+    }
+
+    #[tool(
+        description = "Sets project compositing precision: `standard` (8-bit) or `high` (16-bit float)."
+    )]
+    async fn set_processing_precision(
+        &self,
+        Parameters(args): Parameters<SetProcessingPrecisionArgs>,
+    ) -> ToolReturn {
+        self.call(ToolCall::SetProcessingPrecision(args)).await
+    }
+
+    #[tool(description = "Exports a timeline to an OpenTimelineIO (.otio) file.")]
+    async fn export_otio(&self, Parameters(args): Parameters<ExportOtioArgs>) -> ToolReturn {
+        self.call(ToolCall::ExportOtio(args)).await
     }
 
     #[tool(description = "Changes a marker's position, duration, note or color.")]
@@ -316,6 +505,11 @@ impl VenturiServer {
     #[tool(description = "Editor window only: shows this timeline in the editor.")]
     async fn set_active_timeline(&self, Parameters(args): Parameters<TimelineArgs>) -> ToolReturn {
         self.call(ToolCall::SetActiveTimeline(args)).await
+    }
+
+    #[tool(description = "Editor window only: moves the playhead to `frame` in the active timeline.")]
+    async fn set_playhead(&self, Parameters(args): Parameters<SetPlayheadArgs>) -> ToolReturn {
+        self.call(ToolCall::SetPlayhead(args)).await
     }
 
     #[tool(

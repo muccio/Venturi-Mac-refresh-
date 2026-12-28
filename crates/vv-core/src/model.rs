@@ -3566,6 +3566,38 @@ impl Timeline {
         self.tracks_of_kind(kind).map(|(i, _)| i).next()
     }
 
+    /// Target index in `tracks` to move `track_index` one visual step up
+    /// (`visual_up = true`) or down (`visual_up = false`) among tracks of the
+    /// same kind. Video tracks grow upward (higher index = on top), while
+    /// audio tracks grow downward (lower index = near the top).
+    pub fn adjacent_track_of_kind(&self, track_index: usize, visual_up: bool) -> Option<usize> {
+        let kind = self.tracks.get(track_index)?.kind;
+        let same_kind: Vec<usize> = self.tracks_of_kind(kind).map(|(i, _)| i).collect();
+        let pos = same_kind.iter().position(|&i| i == track_index)?;
+        let move_higher_index = match kind {
+            TrackKind::Video => visual_up,
+            TrackKind::Audio => !visual_up,
+        };
+        if move_higher_index {
+            same_kind.get(pos + 1).copied()
+        } else {
+            pos.checked_sub(1).and_then(|p| same_kind.get(p).copied())
+        }
+    }
+
+    /// Target index in `tracks` to move `track_index` to the visual top
+    /// (`visual_top = true`) or bottom (`visual_top = false`) of its kind.
+    /// Returns `None` if it is already there.
+    pub fn extreme_track_of_kind(&self, track_index: usize, visual_top: bool) -> Option<usize> {
+        let kind = self.tracks.get(track_index)?.kind;
+        let same_kind: Vec<usize> = self.tracks_of_kind(kind).map(|(i, _)| i).collect();
+        let target = match (kind, visual_top) {
+            (TrackKind::Video, true) | (TrackKind::Audio, false) => *same_kind.last()?,
+            (TrackKind::Video, false) | (TrackKind::Audio, true) => *same_kind.first()?,
+        };
+        (target != track_index).then_some(target)
+    }
+
     /// The video tracks that get composited: not muted.
     pub fn visible_video_tracks(&self) -> impl DoubleEndedIterator<Item = (usize, &Track)> {
         self.tracks_of_kind(TrackKind::Video)

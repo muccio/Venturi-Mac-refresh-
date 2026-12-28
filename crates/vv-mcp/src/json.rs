@@ -76,6 +76,10 @@ pub fn project_json(session: &Session) -> Value {
     json!({
         "path": session.path(),
         "unsaved": session.has_unsaved_changes(),
+        "precision": match project.precision {
+            vv_core::ProcessingPrecision::Standard => "standard",
+            vv_core::ProcessingPrecision::High => "high",
+        },
         "media": project.media_pool.keys().map(|id| media_json(project, id)).collect::<Vec<_>>(),
         "timelines": project.timelines.keys().map(|id| timeline_json(session, id)).collect::<Vec<_>>(),
         "folders": project.folders.iter().map(|(id, folder)| json!({
@@ -159,16 +163,24 @@ pub(crate) fn timeline_detail_json(session: &Session, id: TimelineId) -> Value {
         .iter()
         .enumerate()
         .map(|(index, track)| {
-            json!({
+            let mut obj = json!({
                 "name": track_name(project, id, index),
                 "kind": match track.kind { TrackKind::Video => "video", TrackKind::Audio => "audio" },
                 "muted": track.muted,
                 "solo": track.solo,
                 "locked": track.locked,
                 "clips": track.clips.iter().map(|clip| clip_json(project, id, index, clip)).collect::<Vec<_>>(),
-            })
+            });
+            if track.kind == TrackKind::Audio {
+                obj["mixer"] = serde_json::to_value(&track.mix).unwrap_or(Value::Null);
+            } else if !track.crossings.is_empty() {
+                obj["cross_transitions"] =
+                    serde_json::to_value(&track.crossings).unwrap_or(Value::Null);
+            }
+            obj
         })
         .collect();
+    value["master_mixer"] = serde_json::to_value(&timeline.master).unwrap_or(Value::Null);
     value["markers"] = timeline.markers.iter().map(marker_json).collect();
     value
 }

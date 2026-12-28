@@ -54,6 +54,7 @@ struct UiSide {
     /// Events the UI ticked, for the calls waiting on them.
     events_for_host: Vec<SessionEvent>,
     open_timeline: Option<TimelineId>,
+    jump_playhead: Option<FrameIdx>,
     screenshots: Vec<(Reply, Instant)>,
     /// Jobs the agent started: their outcome does not move the user's view.
     agent_jobs: HashSet<JobId>,
@@ -296,6 +297,20 @@ fn handle_request(
             });
             return reply(request, result);
         }
+        ToolCall::SetPlayhead(args) => {
+            let frame = args.frame;
+            if frame < 0 {
+                return reply(
+                    request,
+                    Err(ToolError("`frame` must not be negative".into())),
+                );
+            }
+            shared.ui().jump_playhead = Some(frame);
+            return reply(
+                request,
+                Ok(ToolOutput::json(serde_json::json!({ "playhead": frame }))),
+            );
+        }
         ToolCall::NewProject if session.has_unsaved_changes() => {
             return reply(request, Err(unsaved_changes()));
         }
@@ -443,11 +458,12 @@ impl VenturiApp {
         if self.session.epoch() != self.seen_epoch {
             self.reset_for_replaced_project();
         }
-        let (events, open_timeline) = {
+        let (events, open_timeline, jump_playhead) = {
             let mut ui = shared.ui();
             (
                 std::mem::take(&mut ui.events_for_ui),
                 ui.open_timeline.take(),
+                ui.jump_playhead.take(),
             )
         };
         for event in events {
@@ -459,6 +475,11 @@ impl VenturiApp {
             self.stop_browsing();
             self.open_timeline(id);
             self.spawn_render_ahead_if_needed(id);
+        }
+        if let Some(frame) = jump_playhead {
+            self.stop_browsing();
+            self.timeline_state.playhead = frame.max(0);
+            self.timeline_state.reveal_playhead = true;
         }
         // The progress window shows the agent's export like the user's.
         if self.export.is_none()

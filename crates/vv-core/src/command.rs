@@ -26,6 +26,7 @@ pub trait Command: std::fmt::Debug + Send + std::any::Any {
 pub enum CommandLabel {
     AddTrack,
     RemoveTrack,
+    MoveTrack,
     MuteTrack,
     SoloTrack,
     LockTrack,
@@ -349,6 +350,56 @@ impl Command for RemoveTrack {
         let tl = &mut project.timelines[self.timeline];
         let index = self.track_index.min(tl.tracks.len());
         tl.tracks.insert(index, track);
+    }
+}
+
+/// Reorders a track by moving it from `from` to `to` in `Timeline::tracks`.
+/// For video tracks, a higher index renders on top of lower indices; for audio
+/// tracks, order controls the top-to-bottom layout in the timeline and mixer.
+#[derive(Debug)]
+pub struct MoveTrack {
+    pub timeline: TimelineId,
+    pub from: usize,
+    pub to: usize,
+}
+
+impl MoveTrack {
+    pub fn new(timeline: TimelineId, from: usize, to: usize) -> Self {
+        Self { timeline, from, to }
+    }
+
+    fn shift(tl: &mut Timeline, from: usize, to: usize) {
+        if from != to && from < tl.tracks.len() && to < tl.tracks.len() {
+            let track = tl.tracks.remove(from);
+            tl.tracks.insert(to, track);
+        }
+    }
+}
+
+impl Command for MoveTrack {
+    fn label(&self) -> CommandLabel {
+        CommandLabel::MoveTrack
+    }
+
+    fn apply(&mut self, project: &mut Project) {
+        Self::shift(&mut project.timelines[self.timeline], self.from, self.to);
+    }
+
+    fn undo(&self, project: &mut Project) {
+        Self::shift(&mut project.timelines[self.timeline], self.to, self.from);
+    }
+}
+
+/// Maps a track index across a `MoveTrack(from, to)` operation.
+pub fn remap_track_index(idx: usize, from: usize, to: usize) -> usize {
+    if idx == from {
+        to
+    } else if from < to && idx > from && idx <= to {
+        idx - 1
+    } else if to < from && idx >= to && idx < from {
+        idx + 1
+    } else {
+        idx
     }
 }
 

@@ -331,6 +331,11 @@ fn set_clip_properties_checks_ranges_and_applies_everything() {
         fade_out: None,
         fill_color: Some([0.0, 0.0, 1.0, 1.0]),
         matte: Some(MatteArg::Luma),
+        blend_mode: None,
+        flip_h: None,
+        flip_v: None,
+        crop: None,
+        anchor: None,
     };
     assert_eq!(
         error(
@@ -668,6 +673,7 @@ fn transition(timeline: &str, clip: &str, edge: EdgeArg) -> SetTransitionArgs {
         clip_ids: vec![clip.into()],
         edge,
         kind: None,
+        shadertoy_preset: None,
         duration: None,
         direction: None,
         ease: None,

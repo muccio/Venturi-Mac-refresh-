@@ -7,7 +7,7 @@ use vv_session::{JobId, OtioMerged, Session, SessionEvent};
 use crate::ids::{self, key_to_string};
 use crate::json::*;
 use crate::tools::*;
-use crate::{edit_tools, media_tools};
+use crate::{edit_tools, extended_tools, media_tools};
 
 pub enum Dispatch {
     Handled(ToolResult),
@@ -148,18 +148,36 @@ fn run(session: &mut Session, call: ToolCall) -> ToolResult {
             Ok(ToolOutput::json(json!({ "path": path })))
         }
         ToolCall::CreateTimeline(args) => create_timeline(session, args),
+        ToolCall::RenameTimeline(args) => extended_tools::rename_timeline(session, args),
+        ToolCall::DuplicateTimeline(args) => extended_tools::duplicate_timeline(session, args),
         ToolCall::AddTrack(args) => edit_tools::add_track(session, args),
+        ToolCall::RemoveTrack(args) => extended_tools::remove_track(session, args),
+        ToolCall::MoveTrack(args) => extended_tools::move_track(session, args),
         ToolCall::SetTrack(args) => edit_tools::set_track(session, args),
+        ToolCall::SetTrackMixer(args) => extended_tools::set_track_mixer(session, args),
+        ToolCall::AddAudioEffect(args) => extended_tools::add_audio_effect(session, args),
+        ToolCall::RemoveAudioEffect(args) => extended_tools::remove_audio_effect(session, args),
         ToolCall::InsertClip(args) => edit_tools::insert_clip(session, args),
         ToolCall::Split(args) => edit_tools::split(session, args),
         ToolCall::DeleteClips(args) => edit_tools::delete_clips(session, args),
         ToolCall::DeleteRanges(args) => edit_tools::delete_ranges(session, args),
         ToolCall::MoveClips(args) => edit_tools::move_clips(session, args),
         ToolCall::TrimClip(args) => edit_tools::trim_clip(session, args),
+        ToolCall::SlipClip(args) => extended_tools::slip_clip(session, args),
+        ToolCall::SetClipSpeed(args) => extended_tools::set_clip_speed(session, args),
         ToolCall::SetClipProperties(args) => edit_tools::set_clip_properties(session, args),
+        ToolCall::SetClipFilter(args) => extended_tools::set_clip_filter(session, args),
+        ToolCall::RemoveClipFilter(args) => extended_tools::remove_clip_filter(session, args),
+        ToolCall::SetKeyframe(args) => extended_tools::set_keyframe(session, args),
+        ToolCall::RemoveKeyframe(args) => extended_tools::remove_keyframe(session, args),
+        ToolCall::GenerateAudioEnvelope(args) => {
+            extended_tools::generate_audio_envelope(session, args)
+        }
         ToolCall::AddTitle(args) => edit_tools::add_title(session, args),
+        ToolCall::EditTitle(args) => extended_tools::edit_title(session, args),
         ToolCall::AddSolidColor(args) => edit_tools::add_solid_color(session, args),
         ToolCall::AddAdjustmentClip(args) => edit_tools::add_adjustment_clip(session, args),
+        ToolCall::MakeCompoundClip(args) => extended_tools::make_compound_clip(session, args),
         ToolCall::LinkClips(args) => edit_tools::link_clips(session, args),
         ToolCall::UnlinkClips(args) => edit_tools::unlink_clips(session, args),
         ToolCall::AddMarker(args) => edit_tools::add_marker(session, args),
@@ -169,6 +187,16 @@ fn run(session: &mut Session, call: ToolCall) -> ToolResult {
         ToolCall::SetClipColor(args) => edit_tools::set_clip_color(session, args),
         ToolCall::SetClipMasks(args) => edit_tools::set_clip_masks(session, args),
         ToolCall::SetTransition(args) => edit_tools::set_transition(session, args),
+        ToolCall::SetCrossTransition(args) => extended_tools::set_cross_transition(session, args),
+        ToolCall::RemoveMedia(args) => extended_tools::remove_media(session, args),
+        ToolCall::CreateFolder(args) => extended_tools::create_folder(session, args),
+        ToolCall::RenameFolder(args) => extended_tools::rename_folder(session, args),
+        ToolCall::DeleteFolder(args) => extended_tools::delete_folder(session, args),
+        ToolCall::MoveToFolder(args) => extended_tools::move_to_folder(session, args),
+        ToolCall::SetProcessingPrecision(args) => {
+            extended_tools::set_processing_precision(session, args)
+        }
+        ToolCall::ExportOtio(args) => extended_tools::export_otio(session, args),
         ToolCall::Export(args) => media_tools::export(session, args),
         ToolCall::ExportStatus(args) => media_tools::export_status(session, args),
         ToolCall::CancelExport(args) => media_tools::cancel_export(session, args),
@@ -191,11 +219,12 @@ fn run(session: &mut Session, call: ToolCall) -> ToolResult {
             session.history.redo(&mut session.project);
             Ok(ToolOutput::json(json!({ "redone": format!("{label:?}") })))
         }
-        ToolCall::GetState | ToolCall::ScreenshotUi | ToolCall::SetActiveTimeline(_) => {
-            Err(ToolError(
-                "only available when attached to the Venturi window (vv-app mcp --attach)".into(),
-            ))
-        }
+        ToolCall::GetState
+        | ToolCall::ScreenshotUi
+        | ToolCall::SetActiveTimeline(_)
+        | ToolCall::SetPlayhead(_) => Err(ToolError(
+            "only available when attached to the Venturi window (vv-app mcp --attach)".into(),
+        )),
         ToolCall::ImportMedia(_)
         | ToolCall::ImportOtio(_)
         | ToolCall::RenderFrame(_)

@@ -604,3 +604,69 @@ fn strips_walk_the_track_mixes_in_order_then_the_master() {
     assert_eq!(gains, [0.0, 1.0, 2.0]);
     assert_eq!(tl.master.gain_db, 2.0);
 }
+
+#[test]
+fn move_track_reorders_video_and_audio_and_undoes_cleanly() {
+    let mut project = Project::default();
+    let tl_id = project.timelines.insert(Timeline {
+        name: "T".into(),
+        fps: Rational::new(25, 1),
+        resolution: (1920, 1080),
+        tracks: vec![
+            Track {
+                clips: vec![clip_at(0, 10, 1)],
+                ..Track::new(TrackKind::Video)
+            },
+            Track {
+                clips: vec![clip_at(0, 10, 2)],
+                ..Track::new(TrackKind::Audio)
+            },
+            Track {
+                clips: vec![clip_at(0, 10, 3)],
+                ..Track::new(TrackKind::Video)
+            },
+            Track {
+                clips: vec![clip_at(0, 10, 4)],
+                ..Track::new(TrackKind::Audio)
+            },
+        ],
+        markers: Vec::new(),
+        master: Default::default(),
+    });
+
+    // Video: V1 is index 0 (bottom), V2 is index 2 (top).
+    assert_eq!(project.timelines[tl_id].adjacent_track_of_kind(0, true), Some(2));
+    assert_eq!(project.timelines[tl_id].adjacent_track_of_kind(0, false), None);
+    assert_eq!(project.timelines[tl_id].adjacent_track_of_kind(2, false), Some(0));
+    // Audio: A1 is index 1 (top), A2 is index 3 (bottom).
+    assert_eq!(project.timelines[tl_id].adjacent_track_of_kind(3, true), Some(1));
+    assert_eq!(project.timelines[tl_id].adjacent_track_of_kind(1, false), Some(3));
+
+    let mut history = crate::History::default();
+    // Move V1 (clip 1) above V2 (clip 3): clip 1 should become topmost in compositing order.
+    history.do_command(&mut project, Box::new(crate::MoveTrack::new(tl_id, 0, 2)));
+    let order: Vec<ClipId> = project.timelines[tl_id]
+        .active_video_clips_at(5)
+        .into_iter()
+        .map(|(_, c)| c.id)
+        .collect();
+    assert_eq!(order, vec![ClipId(3), ClipId(1)]);
+
+    // Undo restores clip 3 on top.
+    history.undo(&mut project);
+    let order_after_undo: Vec<ClipId> = project.timelines[tl_id]
+        .active_video_clips_at(5)
+        .into_iter()
+        .map(|(_, c)| c.id)
+        .collect();
+    assert_eq!(order_after_undo, vec![ClipId(1), ClipId(3)]);
+
+    // Verify remap_track_index helper for both forward and backward moves.
+    assert_eq!(crate::remap_track_index(0, 0, 2), 2);
+    assert_eq!(crate::remap_track_index(1, 0, 2), 0);
+    assert_eq!(crate::remap_track_index(2, 0, 2), 1);
+    assert_eq!(crate::remap_track_index(3, 0, 2), 3);
+    assert_eq!(crate::remap_track_index(3, 3, 1), 1);
+    assert_eq!(crate::remap_track_index(1, 3, 1), 2);
+    assert_eq!(crate::remap_track_index(2, 3, 1), 3);
+}

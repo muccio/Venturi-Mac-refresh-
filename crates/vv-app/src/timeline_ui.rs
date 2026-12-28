@@ -32,9 +32,9 @@ const MIN_TIMELINE_SECS: f64 = 20.0;
 const TRAILING_MARGIN_SECS: f64 = 5.0;
 /// Height of the draggable separator between the Video group and the Audio group.
 const GROUP_DIVIDER_HEIGHT: f32 = 8.0;
-/// Fixed column on the left of the timeline (track label + remove),
+/// Fixed column on the left of the timeline (track label, flags, reorder, remove),
 /// not involved in the horizontal scroll — see `draw_track_headers`.
-const TRACK_HEADER_WIDTH: f32 = 140.0;
+const TRACK_HEADER_WIDTH: f32 = 176.0;
 const MIN_PANE_HEIGHT: f32 = 20.0;
 /// Minimum "new track" zone past the last track when the box
 /// scrolls: without it, with many tracks there would be nowhere to drag a new one.
@@ -704,6 +704,8 @@ enum PendingAction {
     Link(Vec<ClipKey>),
     /// Removes the track at this index (and its clips).
     RemoveTrack(usize),
+    /// Moves a track from `from` to `to` in `Timeline::tracks`.
+    MoveTrack(usize, usize),
     AddTrack(TrackKind),
     /// Arming for recording asked on a project with no folder yet.
     ArmNeedsSave,
@@ -1073,6 +1075,80 @@ fn draw_track_headers(
             egui::pos2(origin.x, origin.y + row_y[track_index]),
             egui::vec2(TRACK_HEADER_WIDTH, layout.row_height),
         );
+
+        let same_kind: Vec<usize> = (0..track_kinds.len())
+            .filter(|&i| track_kinds[i] == kind)
+            .collect();
+        let kind_pos = same_kind.iter().position(|&i| i == track_index).unwrap_or(0);
+        let up_target = match kind {
+            TrackKind::Video => same_kind.get(kind_pos + 1).copied(),
+            TrackKind::Audio => kind_pos.checked_sub(1).and_then(|p| same_kind.get(p).copied()),
+        };
+        let down_target = match kind {
+            TrackKind::Video => kind_pos.checked_sub(1).and_then(|p| same_kind.get(p).copied()),
+            TrackKind::Audio => same_kind.get(kind_pos + 1).copied(),
+        };
+        let top_target = match kind {
+            TrackKind::Video => same_kind.last().copied().filter(|&i| i != track_index),
+            TrackKind::Audio => same_kind.first().copied().filter(|&i| i != track_index),
+        };
+        let bottom_target = match kind {
+            TrackKind::Video => same_kind.first().copied().filter(|&i| i != track_index),
+            TrackKind::Audio => same_kind.last().copied().filter(|&i| i != track_index),
+        };
+        let is_last_of_kind = same_kind.len() <= 1;
+
+        // Register full-row background interaction before child buttons so clicks
+        // on Lock/Mute/Solo/Arm/Reorder/Remove win hit-testing, while right-click
+        // on the header opens the track menu.
+        let header_resp = ui.interact(
+            row_rect,
+            ui.id().with("track_header_bg").with(track_index),
+            egui::Sense::click(),
+        );
+        header_resp.context_menu(|ui| {
+            if ui
+                .add_enabled(up_target.is_some(), egui::Button::new(t!("timeline.move_track_up")))
+                .clicked()
+                && let Some(target) = up_target
+            {
+                *pending = Some(PendingAction::MoveTrack(track_index, target));
+                ui.close();
+            }
+            if ui
+                .add_enabled(down_target.is_some(), egui::Button::new(t!("timeline.move_track_down")))
+                .clicked()
+                && let Some(target) = down_target
+            {
+                *pending = Some(PendingAction::MoveTrack(track_index, target));
+                ui.close();
+            }
+            if ui
+                .add_enabled(top_target.is_some(), egui::Button::new(t!("timeline.move_track_top")))
+                .clicked()
+                && let Some(target) = top_target
+            {
+                *pending = Some(PendingAction::MoveTrack(track_index, target));
+                ui.close();
+            }
+            if ui
+                .add_enabled(bottom_target.is_some(), egui::Button::new(t!("timeline.move_track_bottom")))
+                .clicked()
+                && let Some(target) = bottom_target
+            {
+                *pending = Some(PendingAction::MoveTrack(track_index, target));
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(!is_last_of_kind, egui::Button::new(t!("timeline.remove_track")))
+                .clicked()
+            {
+                *pending = Some(PendingAction::RemoveTrack(track_index));
+                ui.close();
+            }
+        });
+
         ui.painter().text(
             row_rect.left_center() + egui::vec2(6.0, 0.0),
             egui::Align2::LEFT_CENTER,
@@ -1159,7 +1235,79 @@ fn draw_track_headers(
             }
         }
 
-        let is_last_of_kind = track_kinds.iter().filter(|k| **k == kind).count() <= 1;
+        const ORDER_BTN_SIZE: f32 = 16.0;
+        let up_rect = egui::Rect::from_center_size(
+            egui::pos2(row_rect.right() - 48.0, row_rect.center().y),
+            egui::vec2(ORDER_BTN_SIZE, ORDER_BTN_SIZE),
+        );
+        let up_resp = ui
+            .interact(
+                up_rect,
+                ui.id().with("move_track_up").with(track_index),
+                if up_target.is_some() {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                },
+            )
+            .on_hover_text(t!("timeline.move_track_up"));
+        if up_target.is_some() && up_resp.hovered() {
+            ui.painter()
+                .rect_filled(up_rect, 3.0, egui::Color32::from_gray(70));
+        }
+        ui.painter().text(
+            up_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "▲",
+            egui::FontId::proportional(10.0),
+            if up_target.is_some() {
+                text_color
+            } else {
+                egui::Color32::from_gray(85)
+            },
+        );
+        if let Some(target) = up_target
+            && up_resp.clicked()
+        {
+            *pending = Some(PendingAction::MoveTrack(track_index, target));
+        }
+
+        let down_rect = egui::Rect::from_center_size(
+            egui::pos2(row_rect.right() - 31.0, row_rect.center().y),
+            egui::vec2(ORDER_BTN_SIZE, ORDER_BTN_SIZE),
+        );
+        let down_resp = ui
+            .interact(
+                down_rect,
+                ui.id().with("move_track_down").with(track_index),
+                if down_target.is_some() {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                },
+            )
+            .on_hover_text(t!("timeline.move_track_down"));
+        if down_target.is_some() && down_resp.hovered() {
+            ui.painter()
+                .rect_filled(down_rect, 3.0, egui::Color32::from_gray(70));
+        }
+        ui.painter().text(
+            down_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "▼",
+            egui::FontId::proportional(10.0),
+            if down_target.is_some() {
+                text_color
+            } else {
+                egui::Color32::from_gray(85)
+            },
+        );
+        if let Some(target) = down_target
+            && down_resp.clicked()
+        {
+            *pending = Some(PendingAction::MoveTrack(track_index, target));
+        }
+
         const REMOVE_BTN_SIZE: f32 = 18.0;
         let remove_rect = egui::Rect::from_center_size(
             egui::pos2(row_rect.right() - 14.0, row_rect.center().y),
@@ -5893,6 +6041,33 @@ fn apply_pending_action(
             );
             // The track indices of the selection are no longer valid: it is cleared.
             state.clear_selection();
+        }
+        PendingAction::MoveTrack(from, to) => {
+            history.do_command(
+                project,
+                Box::new(vv_core::MoveTrack::new(timeline_id, from, to)),
+            );
+            state.selected = state
+                .selected
+                .iter()
+                .map(|&(t, id)| (vv_core::remap_track_index(t, from, to), id))
+                .collect();
+            if let Some((t, id)) = state.selection_anchor {
+                state.selection_anchor = Some((vv_core::remap_track_index(t, from, to), id));
+            }
+            if let Some((t, s, e)) = state.selected_gap {
+                state.selected_gap = Some((vv_core::remap_track_index(t, from, to), s, e));
+            }
+            if let Some(sel) = state.selected_transition {
+                state.selected_transition = Some(match sel {
+                    TransitionSelection::Edge((t, id), edge) => {
+                        TransitionSelection::Edge((vv_core::remap_track_index(t, from, to), id), edge)
+                    }
+                    TransitionSelection::Crossing(t, id) => {
+                        TransitionSelection::Crossing(vv_core::remap_track_index(t, from, to), id)
+                    }
+                });
+            }
         }
         PendingAction::MakeCompound(clips) => {
             make_compound_clip(project, history, timeline_id, clips);
