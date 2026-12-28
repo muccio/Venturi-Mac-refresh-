@@ -12,12 +12,12 @@ $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 $TargetDir = (Resolve-Path $TargetDir).Path
 
-$FfmpegRoot = Join-Path $TargetDir "ffmpeg-win64"
+$FfmpegRoot = Join-Path $TargetDir "ffmpeg-win64-8.1"
 $FfmpegZip = Join-Path $TargetDir "ffmpeg-win64.zip"
-$FfmpegUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip"
+$FfmpegUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
 
 if (-not (Test-Path (Join-Path $FfmpegRoot "include\libavcodec\avcodec.h"))) {
-    Write-Host "Downloading FFmpeg 9.1 win64 GPL shared..."
+    Write-Host "Downloading FFmpeg 8.1 win64 GPL shared..."
     Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip
     $ExtractTmp = Join-Path $TargetDir "ffmpeg-win64-tmp"
     if (Test-Path $ExtractTmp) { Remove-Item -Recurse -Force $ExtractTmp }
@@ -41,6 +41,7 @@ $env:FFMPEG_DIR = $FfmpegRoot
 $env:PATH = "$(Join-Path $FfmpegRoot 'bin');$env:PATH"
 
 cargo build -p vv-app --release
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $ReleaseDir = Join-Path $TargetDir "release"
 $OutDir = Join-Path $TargetDir "windows"
