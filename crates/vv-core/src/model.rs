@@ -1121,6 +1121,7 @@ pub enum FilterKind {
     Shadertoy,
     P5Canvas,
     BackgroundRemoval,
+    ChromaKey,
 }
 
 impl FilterKind {
@@ -1152,6 +1153,11 @@ impl FilterKind {
     /// Whether `ClipFilter::bg_remove` applies to it.
     pub fn is_bg_remove(self) -> bool {
         self == Self::BackgroundRemoval
+    }
+
+    /// Whether `ClipFilter::chroma_key` applies to it.
+    pub fn is_chroma_key(self) -> bool {
+        self == Self::ChromaKey
     }
 }
 
@@ -1564,6 +1570,80 @@ pub struct BackgroundRemovalValue {
     pub source_frame: FrameIdx,
 }
 
+/// Parameters of the GPU chroma key filter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChromaKeyParams {
+    /// Target color to key out to transparency (default pure green `#00FF00`).
+    #[serde(default = "default_chroma_key_color")]
+    pub key_color: Rgba,
+    /// Chroma distance threshold below which pixels become transparent (0.0..=1.0).
+    pub similarity: Keyframed<f32>,
+    /// Softness of the alpha transition above `similarity` (0.001..=0.5).
+    pub smoothness: Keyframed<f32>,
+    /// Key-color spill suppression strength on foreground edges (0.0..=1.0).
+    pub spill: Keyframed<f32>,
+    /// Edge choke: positive erodes edge halo, negative expands (-1.0..=1.0).
+    pub choke: Keyframed<f32>,
+    /// Invert the matte so only the keyed color remains opaque.
+    #[serde(default)]
+    pub invert: bool,
+}
+
+fn default_chroma_key_color() -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 1.0,
+        b: 0.0,
+        a: 1.0,
+    }
+}
+
+impl Default for ChromaKeyParams {
+    fn default() -> Self {
+        Self {
+            key_color: default_chroma_key_color(),
+            similarity: Keyframed::constant(0.35),
+            smoothness: Keyframed::constant(0.10),
+            spill: Keyframed::constant(0.50),
+            choke: Keyframed::constant(0.0),
+            invert: false,
+        }
+    }
+}
+
+impl ChromaKeyParams {
+    pub fn param_track_mut(&mut self, idx: usize) -> Option<&mut Keyframed<f32>> {
+        match idx {
+            0 => Some(&mut self.similarity),
+            1 => Some(&mut self.smoothness),
+            2 => Some(&mut self.spill),
+            3 => Some(&mut self.choke),
+            _ => None,
+        }
+    }
+
+    pub fn param_track(&self, idx: usize) -> Option<&Keyframed<f32>> {
+        match idx {
+            0 => Some(&self.similarity),
+            1 => Some(&self.smoothness),
+            2 => Some(&self.spill),
+            3 => Some(&self.choke),
+            _ => None,
+        }
+    }
+}
+
+/// Evaluated GPU chroma key parameters at one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChromaKeyValue {
+    pub key_color: Rgba,
+    pub similarity: f32,
+    pub smoothness: f32,
+    pub spill: f32,
+    pub choke: f32,
+    pub invert: bool,
+}
+
 /// A filter applied to a clip. The order in the `Vec` of
 /// `EffectStack::filters` is the order of application, configurable
 /// by the user (several filters on the same clip, in a sequence they choose);
@@ -1597,6 +1677,9 @@ pub struct ClipFilter {
     /// BEN3 AI background removal parameters.
     #[serde(default)]
     pub bg_remove: Option<BackgroundRemovalParams>,
+    /// GPU chroma key parameters.
+    #[serde(default)]
+    pub chroma_key: Option<ChromaKeyParams>,
 }
 
 /// `ClipFilter` as saved, older files included.
@@ -1624,6 +1707,8 @@ struct StoredClipFilter {
     p5: Option<P5Params>,
     #[serde(default)]
     bg_remove: Option<BackgroundRemovalParams>,
+    #[serde(default)]
+    chroma_key: Option<ChromaKeyParams>,
 }
 
 fn default_shadow_offset() -> [Keyframed<f32>; 2] {
@@ -1651,6 +1736,7 @@ enum StoredFilterKind {
     Shadertoy,
     P5Canvas,
     BackgroundRemoval,
+    ChromaKey,
 }
 
 impl From<StoredClipFilter> for ClipFilter {
@@ -1668,6 +1754,7 @@ impl From<StoredClipFilter> for ClipFilter {
             StoredFilterKind::Shadertoy => (FilterKind::Shadertoy, stored.grade),
             StoredFilterKind::P5Canvas => (FilterKind::P5Canvas, stored.grade),
             StoredFilterKind::BackgroundRemoval => (FilterKind::BackgroundRemoval, stored.grade),
+            StoredFilterKind::ChromaKey => (FilterKind::ChromaKey, stored.grade),
         };
         Self {
             kind,
@@ -1682,6 +1769,7 @@ impl From<StoredClipFilter> for ClipFilter {
             shadertoy: stored.shadertoy,
             p5: stored.p5,
             bg_remove: stored.bg_remove,
+            chroma_key: stored.chroma_key,
         }
     }
 }
@@ -1704,6 +1792,7 @@ pub struct FilterValue {
     pub shadertoy: Option<ShadertoyValue>,
     pub p5: Option<P5Value>,
     pub bg_remove: Option<BackgroundRemovalValue>,
+    pub chroma_key: Option<ChromaKeyValue>,
 }
 
 impl FilterValue {
@@ -1720,6 +1809,7 @@ impl FilterValue {
             shadertoy: None,
             p5: None,
             bg_remove: None,
+            chroma_key: None,
         }
     }
 }
@@ -1748,6 +1838,11 @@ impl ClipFilter {
         } else {
             None
         };
+        let chroma_key = if kind == FilterKind::ChromaKey {
+            Some(ChromaKeyParams::default())
+        } else {
+            None
+        };
         Self {
             kind,
             enabled: true,
@@ -1761,6 +1856,7 @@ impl ClipFilter {
             shadertoy,
             p5,
             bg_remove,
+            chroma_key,
         }
     }
 
@@ -1819,6 +1915,19 @@ impl ClipFilter {
         } else {
             None
         };
+        let chroma_key = if self.kind == FilterKind::ChromaKey {
+            let p = self.chroma_key.as_ref().cloned().unwrap_or_default();
+            Some(ChromaKeyValue {
+                key_color: p.key_color,
+                similarity: p.similarity.value_at(frame).clamp(0.0, 1.0),
+                smoothness: p.smoothness.value_at(frame).clamp(0.001, 0.5),
+                spill: p.spill.value_at(frame).clamp(0.0, 1.0),
+                choke: p.choke.value_at(frame).clamp(-1.0, 1.0),
+                invert: p.invert,
+            })
+        } else {
+            None
+        };
         FilterValue {
             kind: self.kind,
             radius: self.radius.value_at(frame),
@@ -1834,6 +1943,7 @@ impl ClipFilter {
             shadertoy,
             p5,
             bg_remove,
+            chroma_key,
         }
     }
 }
@@ -3871,3 +3981,7 @@ mod p5_tests;
 #[cfg(test)]
 #[path = "tests/model_bg_remove.rs"]
 mod bg_remove_tests;
+
+#[cfg(test)]
+#[path = "tests/model_chroma_key.rs"]
+mod chroma_key_tests;

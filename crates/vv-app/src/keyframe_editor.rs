@@ -167,6 +167,26 @@ fn rows(effects: &EffectStack) -> Vec<KeyframeTarget> {
                 }
             }
         }
+        if let Some(bg) = &filter.bg_remove {
+            for (idx, track) in [&bg.threshold, &bg.softness, &bg.choke, &bg.feather]
+                .into_iter()
+                .enumerate()
+            {
+                if !track.is_constant() {
+                    rows.push(KeyframeTarget::FilterParam(filter.kind, idx));
+                }
+            }
+        }
+        if let Some(ck) = &filter.chroma_key {
+            for (idx, track) in [&ck.similarity, &ck.smoothness, &ck.spill, &ck.choke]
+                .into_iter()
+                .enumerate()
+            {
+                if !track.is_constant() {
+                    rows.push(KeyframeTarget::FilterParam(filter.kind, idx));
+                }
+            }
+        }
     }
     for (index, mask) in effects.masks.iter().enumerate() {
         for param in vv_core::MaskParam::ALL {
@@ -218,6 +238,16 @@ fn filter_param_track(
         s.params.get(idx)
     } else if let Some(p) = &f.p5 {
         p.params.get(idx)
+    } else if let Some(b) = &f.bg_remove {
+        match idx {
+            0 => Some(&b.threshold),
+            1 => Some(&b.softness),
+            2 => Some(&b.choke),
+            3 => Some(&b.feather),
+            _ => None,
+        }
+    } else if let Some(c) = &f.chroma_key {
+        c.param_track(idx)
     } else {
         None
     }

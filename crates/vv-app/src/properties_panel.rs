@@ -1561,6 +1561,19 @@ impl VenturiApp {
                         RowKeyframe::of(&b.choke, frame, in_clip),
                         RowKeyframe::of(&b.feather, frame, in_clip),
                     ]),
+                    chroma_key: f.chroma_key.clone(),
+                    chroma_key_params: f.chroma_key.as_ref().map_or([0.35, 0.10, 0.50, 0.0], |c| [
+                        c.similarity.value_at(frame),
+                        c.smoothness.value_at(frame),
+                        c.spill.value_at(frame),
+                        c.choke.value_at(frame),
+                    ]),
+                    chroma_key_keys: f.chroma_key.as_ref().map_or([RowKeyframe::NONE; 4], |c| [
+                        RowKeyframe::of(&c.similarity, frame, in_clip),
+                        RowKeyframe::of(&c.smoothness, frame, in_clip),
+                        RowKeyframe::of(&c.spill, frame, in_clip),
+                        RowKeyframe::of(&c.choke, frame, in_clip),
+                    ]),
                 })
                 .collect(),
             blend_mode: clip.effects.blend_mode,
@@ -2324,6 +2337,8 @@ impl VenturiApp {
                                                     let mut new_bg_mode: Option<vv_core::BgReplaceMode> = None;
                                                     let mut new_bg_color: Option<vv_core::Rgba> = None;
                                                     let mut new_bg_hypothesis: Option<Option<u8>> = None;
+                                                    let mut new_ck_color: Option<vv_core::Rgba> = None;
+                                                    let mut new_ck_invert: Option<bool> = None;
                                                     let mut keyframes: Vec<(KeyframeEdit, vv_core::KeyframeTarget)> = Vec::new();
                                                     let mut goto = None;
                                                     if kind.has_amount() {
@@ -2856,6 +2871,92 @@ impl VenturiApp {
                                                             });
                                                         }
                                                     }
+                                                    if kind == vv_core::FilterKind::ChromaKey {
+                                                        let ck = filter.chroma_key.clone().unwrap_or_default();
+                                                        ui.label(
+                                                            egui::RichText::new(t!("chroma_key.hint"))
+                                                                .small()
+                                                                .weak(),
+                                                        );
+
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(t!("chroma_key.key_color"));
+                                                            let mut rgba = [
+                                                                (ck.key_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                (ck.key_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                (ck.key_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                                                255u8,
+                                                            ];
+                                                            let mut color32 = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                                                            if egui::color_picker::color_edit_button_srgba(
+                                                                ui,
+                                                                &mut color32,
+                                                                egui::color_picker::Alpha::Opaque,
+                                                            )
+                                                            .changed()
+                                                            {
+                                                                rgba = color32.to_srgba_unmultiplied();
+                                                                new_ck_color = Some(vv_core::Rgba {
+                                                                    r: rgba[0] as f32 / 255.0,
+                                                                    g: rgba[1] as f32 / 255.0,
+                                                                    b: rgba[2] as f32 / 255.0,
+                                                                    a: 1.0,
+                                                                });
+                                                            }
+                                                            let swatches: [(&str, [u8; 3]); 5] = [
+                                                                ("Green", [0, 255, 0]),
+                                                                ("Blue", [0, 71, 187]),
+                                                                ("Magenta", [255, 0, 255]),
+                                                                ("Black", [0, 0, 0]),
+                                                                ("White", [255, 255, 255]),
+                                                            ];
+                                                            for (name, [r, g, b]) in swatches {
+                                                                let btn = egui::Button::new("  ")
+                                                                    .fill(egui::Color32::from_rgb(r, g, b))
+                                                                    .min_size(egui::vec2(16.0, 16.0));
+                                                                if ui.add(btn).on_hover_text(name).clicked() {
+                                                                    new_ck_color = Some(vv_core::Rgba {
+                                                                        r: r as f32 / 255.0,
+                                                                        g: g as f32 / 255.0,
+                                                                        b: b as f32 / 255.0,
+                                                                        a: 1.0,
+                                                                    });
+                                                                }
+                                                            }
+                                                        });
+
+                                                        let ck_specs: [(usize, &str, std::ops::RangeInclusive<f32>, f32, f64, usize); 4] = [
+                                                            (0, "chroma_key.similarity", 0.0..=1.0, 0.35, 0.005, 2),
+                                                            (1, "chroma_key.smoothness", 0.001..=0.5, 0.10, 0.005, 2),
+                                                            (2, "chroma_key.spill", 0.0..=1.0, 0.50, 0.01, 2),
+                                                            (3, "chroma_key.choke", -1.0..=1.0, 0.0, 0.01, 2),
+                                                        ];
+                                                        for (idx, label_key, range, default_val, speed, decimals) in ck_specs {
+                                                            let mut val = filter.chroma_key_params[idx];
+                                                            let row = param_row(
+                                                                ui,
+                                                                &t!(label_key),
+                                                                Some(filter.chroma_key_keys[idx]),
+                                                                |ui| slider_field(ui, &mut val, range.clone(), speed, decimals),
+                                                            );
+                                                            let target = vv_core::KeyframeTarget::FilterParam(kind, idx);
+                                                            if row.changed {
+                                                                keyframes.push((KeyframeEdit::Set(vv_core::KeyframeValue::FilterParam(kind, idx, val)), target));
+                                                            }
+                                                            if row.toggled_keyframe {
+                                                                keyframes.push((KeyframeEdit::Toggle(filter.chroma_key_keys[idx].on_keyframe), target));
+                                                            }
+                                                            if row.reset {
+                                                                keyframes.push((KeyframeEdit::Set(vv_core::KeyframeValue::FilterParam(kind, idx, default_val)), target));
+                                                            }
+                                                            goto = goto.or(row.goto);
+                                                        }
+
+                                                        let mut invert = ck.invert;
+                                                        if ui.checkbox(&mut invert, t!("chroma_key.invert")).changed() {
+                                                            new_ck_invert = Some(invert);
+                                                        }
+                                                    }
                                                     if kind.has_grade() {
                                                         if self.settings.panels.color_window_open {
                                                             ui.label(egui::RichText::new(t!("color.in_window")).weak());
@@ -2896,6 +2997,8 @@ impl VenturiApp {
                                                         && new_bg_mode.is_none()
                                                         && new_bg_color.is_none()
                                                         && new_bg_hypothesis.is_none()
+                                                        && new_ck_color.is_none()
+                                                        && new_ck_invert.is_none()
                                                         && keyframes.is_empty()
                                                         && enabled == filter.enabled
                                                     {
@@ -2986,6 +3089,15 @@ impl VenturiApp {
                                                         if reset {
                                                             own.bg_remove = defaults.bg_remove;
                                                         }
+                                                        if let Some(color) = new_ck_color {
+                                                            own.chroma_key.get_or_insert_with(Default::default).key_color = color;
+                                                        }
+                                                        if let Some(inv) = new_ck_invert {
+                                                            own.chroma_key.get_or_insert_with(Default::default).invert = inv;
+                                                        }
+                                                        if reset {
+                                                            own.chroma_key = defaults.chroma_key;
+                                                        }
                                                         let mut pending_keyframes = Vec::new();
                                                         for (edit, target) in &keyframes {
                                                             let own = &mut new_filters[pos];
@@ -3027,6 +3139,14 @@ impl VenturiApp {
                                                                         } else {
                                                                             pending_keyframes.push(upsert_keyframe(clip_ref, t.source_frame, vv_core::KeyframeValue::FilterParam(kind, idx, v)));
                                                                         }
+                                                                    } else if let Some(c) = &mut own.chroma_key
+                                                                        && let Some(track) = c.param_track_mut(idx)
+                                                                    {
+                                                                        if track.is_constant() {
+                                                                            track.default = v;
+                                                                        } else {
+                                                                            pending_keyframes.push(upsert_keyframe(clip_ref, t.source_frame, vv_core::KeyframeValue::FilterParam(kind, idx, v)));
+                                                                        }
                                                                     }
                                                                 }
                                                                 KeyframeEdit::Set(value) => {
@@ -3062,6 +3182,9 @@ impl VenturiApp {
                                                                                     3 => b.feather.value_at(t.source_frame),
                                                                                     _ => 0.0,
                                                                                 }
+                                                                            } else if let Some(c) = own.chroma_key.as_ref() {
+                                                                                c.param_track(*idx)
+                                                                                    .map_or(0.0, |tr| tr.value_at(t.source_frame))
                                                                             } else {
                                                                                 0.0
                                                                             };

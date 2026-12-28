@@ -245,6 +245,9 @@ struct FilterPanelInfo {
     bg_remove: Option<vv_core::BackgroundRemovalParams>,
     bg_remove_params: [f32; 4],
     bg_remove_keys: [RowKeyframe; 4],
+    chroma_key: Option<vv_core::ChromaKeyParams>,
+    chroma_key_params: [f32; 4],
+    chroma_key_keys: [RowKeyframe; 4],
 }
 
 /// A clip's track composed by itself, for the auto balance: a

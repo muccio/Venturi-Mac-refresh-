@@ -1,0 +1,33 @@
+_version: 2
+
+filter.chroma_key:
+  en: "Chroma Key"
+  it: "Chroma Key"
+
+chroma_key.key_color:
+  en: "Key color"
+  it: "Colore chiave"
+
+chroma_key.similarity:
+  en: "Similarity"
+  it: "Somiglianza"
+
+chroma_key.smoothness:
+  en: "Smoothness"
+  it: "Morbidezza"
+
+chroma_key.spill:
+  en: "Spill suppression"
+  it: "Riduzione spill"
+
+chroma_key.choke:
+  en: "Edge choke"
+  it: "Contrazione bordi"
+
+chroma_key.invert:
+  en: "Invert key (keep keyed color)"
+  it: "Inverti chiave (mantieni colore)"
+
+chroma_key.hint:
+  en: "Keyed areas become transparent, revealing clips or backgrounds on lower tracks."
+  it: "Le aree chiave diventano trasparenti e mostrano sfondi o video sulle tracce sottostanti."

@@ -2,6 +2,7 @@
 //! ARCHITECTURE.md § GPU compositing.
 
 pub mod bg_remove;
+pub mod chroma_key;
 pub mod compositor;
 pub mod p5_canvas;
 pub mod scopes;
@@ -11,6 +12,7 @@ mod smooth_cut;
 pub mod text;
 
 pub use bg_remove::{BgMask, BgRemoveRunner};
+pub use chroma_key::ChromaKeyRunner;
 pub use compositor::{
     Compositor, Layer, LayerContent, OutputFrame, PooledTexture, YuvChroma, YuvFrame,
     device_limits, fit_output_size,

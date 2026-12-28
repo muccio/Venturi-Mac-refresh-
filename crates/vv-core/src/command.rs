@@ -2443,6 +2443,11 @@ pub fn target_track_mut(
                 .and_then(|f| f.bg_remove.as_mut())
                 .and_then(|b| b.param_track_mut(idx))
         }
+        KeyframeTarget::FilterParam(FilterKind::ChromaKey, idx) => {
+            filter_mut(effects, FilterKind::ChromaKey)
+                .and_then(|f| f.chroma_key.as_mut())
+                .and_then(|c| c.param_track_mut(idx))
+        }
         KeyframeTarget::Grade(param) => grade_track_mut(effects, param),
         KeyframeTarget::Mask(index, param) => mask_track_mut(effects, index, param),
         _ => None,
@@ -2503,6 +2508,11 @@ fn take_keyframe(
             FilterKind::BackgroundRemoval => filter_mut(effects, kind)
                 .and_then(|f| f.bg_remove.as_mut())
                 .and_then(|b| b.param_track_mut(idx))
+                .and_then(|t| t.remove_at(frame))
+                .map(|(v, i)| (KeyframeValue::FilterParam(kind, idx, v), i)),
+            FilterKind::ChromaKey => filter_mut(effects, kind)
+                .and_then(|f| f.chroma_key.as_mut())
+                .and_then(|c| c.param_track_mut(idx))
                 .and_then(|t| t.remove_at(frame))
                 .map(|(v, i)| (KeyframeValue::FilterParam(kind, idx, v), i)),
             _ => None,
@@ -2590,6 +2600,14 @@ fn put_keyframe(
                     param.upsert(frame, v, interpolation);
                 }
             }
+            FilterKind::ChromaKey => {
+                if let Some(filter) = filter_mut(effects, kind)
+                    && let Some(c) = filter.chroma_key.as_mut()
+                    && let Some(param) = c.param_track_mut(idx)
+                {
+                    param.upsert(frame, v, interpolation);
+                }
+            }
             _ => {}
         },
         KeyframeValue::Grade(param, v) => {
@@ -2651,6 +2669,10 @@ fn set_keyframe_interpolation(
             FilterKind::BackgroundRemoval => filter_mut(effects, kind)
                 .and_then(|f| f.bg_remove.as_mut())
                 .and_then(|b| b.param_track_mut(idx))
+                .and_then(|t| t.set_interpolation(frame, interpolation)),
+            FilterKind::ChromaKey => filter_mut(effects, kind)
+                .and_then(|f| f.chroma_key.as_mut())
+                .and_then(|c| c.param_track_mut(idx))
                 .and_then(|t| t.set_interpolation(frame, interpolation)),
             _ => None,
         },

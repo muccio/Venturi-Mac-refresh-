@@ -177,7 +177,8 @@ fn filter_shader_id(kind: vv_core::FilterKind) -> f32 {
         | vv_core::FilterKind::DropShadow
         | vv_core::FilterKind::Shadertoy
         | vv_core::FilterKind::P5Canvas
-        | vv_core::FilterKind::BackgroundRemoval => 0.0,
+        | vv_core::FilterKind::BackgroundRemoval
+        | vv_core::FilterKind::ChromaKey => 0.0,
     }
 }
 
@@ -905,6 +906,7 @@ pub struct Compositor {
     pub shadertoy_transition: crate::shadertoy_transition::ShadertoyTransitionRunner,
     pub p5: crate::p5_canvas::P5Runner,
     pub bg_remove: crate::bg_remove::BgRemoveRunner,
+    pub chroma_key: crate::chroma_key::ChromaKeyRunner,
 }
 
 #[derive(Default)]
@@ -1154,6 +1156,7 @@ impl Compositor {
             crate::shadertoy_transition::ShadertoyTransitionRunner::new(&device, work.format);
         let p5 = crate::p5_canvas::P5Runner::new(&device, work.format);
         let bg_remove = crate::bg_remove::BgRemoveRunner::new(&device, work.format);
+        let chroma_key = crate::chroma_key::ChromaKeyRunner::new(&device, work.format);
         let compositor = Self {
             device,
             queue,
@@ -1172,6 +1175,7 @@ impl Compositor {
             shadertoy_transition,
             p5,
             bg_remove,
+            chroma_key,
         };
         compositor.log_work_format();
         compositor
@@ -1227,6 +1231,8 @@ impl Compositor {
         let format = work_format(precision, self.float_work);
         if format != self.work.format {
             self.work = WorkPipelines::new(&self.device, &self.bind_group_layout, format);
+            self.bg_remove = crate::bg_remove::BgRemoveRunner::new(&self.device, format);
+            self.chroma_key = crate::chroma_key::ChromaKeyRunner::new(&self.device, format);
             self.scratch.lock().unwrap().clear();
         }
         self.log_work_format();
@@ -1808,6 +1814,86 @@ impl Compositor {
             };
             self.compose_layer(rec, target, target_view, &composed, output, clear, first);
             rec.scratch.push(Some(matted_tex));
+            return;
+        }
+        // Apply GPU chroma key in source space (after optional BEN3 matte and
+        // before transforms, drop shadows, blurs, and lower-track compositing)
+        // so keyed pixels become transparent and reveal tracks below.
+        if !is_adjustment
+            && let Some(ck_val) = filters
+                .iter()
+                .find(|f| f.kind == vv_core::FilterKind::ChromaKey)
+                .and_then(|f| f.chroma_key)
+        {
+            let (ws_size, source_size) = match content {
+                LayerContent::Video { frame, source_size } => (
+                    WorkSpace::of_source((frame.width, frame.height), transform, output).size,
+                    *source_size,
+                ),
+                LayerContent::Texture {
+                    texture,
+                    source_size,
+                } => (
+                    WorkSpace::of_source((texture.width(), texture.height()), transform, output)
+                        .size,
+                    *source_size,
+                ),
+                LayerContent::Solid(_) | LayerContent::Text(_) | LayerContent::Adjustment => {
+                    ([output.width, output.height], output.timeline_size)
+                }
+            };
+            let src_tex = self.scratch_texture(ws_size[0], ws_size[1]);
+            let src_view = src_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let src_output = OutputFrame::exact(ws_size[0], ws_size[1]);
+            self.compose_layer(
+                rec,
+                &src_tex,
+                &src_view,
+                &Layer {
+                    content: *content,
+                    transform: Transform::default(),
+                    opacity: 1.0,
+                    filters: &[],
+                    blend: BlendMode::Normal,
+                    masks: &[],
+                    bg_mask: None,
+                },
+                src_output,
+                TRANSPARENT,
+                &mut true,
+            );
+
+            let keyed_tex = self.scratch_texture(ws_size[0], ws_size[1]);
+            let keyed_view = keyed_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            self.chroma_key.render(
+                &self.device,
+                &mut rec.encoder,
+                &src_view,
+                &keyed_view,
+                ws_size,
+                ck_val,
+            );
+            rec.scratch.push(Some(src_tex));
+
+            let remaining: Vec<_> = filters
+                .iter()
+                .filter(|f| f.kind != vv_core::FilterKind::ChromaKey)
+                .copied()
+                .collect();
+            let composed = Layer {
+                content: LayerContent::Texture {
+                    texture: &keyed_tex,
+                    source_size,
+                },
+                transform: *transform,
+                opacity: *opacity,
+                filters: &remaining,
+                blend,
+                masks,
+                bg_mask: None,
+            };
+            self.compose_layer(rec, target, target_view, &composed, output, clear, first);
+            rec.scratch.push(Some(keyed_tex));
             return;
         }
         let no_backdrop_view = rec.no_backdrop_view.clone();

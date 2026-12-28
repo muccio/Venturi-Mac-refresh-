@@ -1768,7 +1768,7 @@ impl TimelineDrag {
 /// (no ghost on the empty zones, no new tracks). The type shared
 /// with `EffectStack::filters` (`vv_core::FilterKind`) remains the single source
 /// of truth on "which filters exist": here their entries and labels.
-pub const FILTER_ENTRIES: [FilterEntry; 9] = [
+pub const FILTER_ENTRIES: [FilterEntry; 10] = [
     FilterEntry::plain(vv_core::FilterKind::ColorCorrection),
     FilterEntry {
         kind: vv_core::FilterKind::ColorCorrection,
@@ -1781,6 +1781,7 @@ pub const FILTER_ENTRIES: [FilterEntry; 9] = [
     FilterEntry::plain(vv_core::FilterKind::Shadertoy),
     FilterEntry::plain(vv_core::FilterKind::P5Canvas),
     FilterEntry::plain(vv_core::FilterKind::BackgroundRemoval),
+    FilterEntry::plain(vv_core::FilterKind::ChromaKey),
 ];
 
 /// A library preset dragged from the Effects panel: like a filter, it lands
@@ -1819,6 +1820,7 @@ pub fn filter_label(kind: vv_core::FilterKind) -> std::borrow::Cow<'static, str>
         vv_core::FilterKind::Shadertoy => t!("filter.shadertoy"),
         vv_core::FilterKind::P5Canvas => t!("p5.title"),
         vv_core::FilterKind::BackgroundRemoval => t!("filter.bg_remove"),
+        vv_core::FilterKind::ChromaKey => t!("filter.chroma_key"),
     }
 }
 
